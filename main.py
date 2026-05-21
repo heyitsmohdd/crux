@@ -9,7 +9,7 @@ ANSI_RESET = '\033[0m'
 
 def main():
     if len(sys.argv) < 2:
-        print(f"usage: python main.py <file.fx>")
+        print(f"usage: python main.py <file.cx>")
         sys.exit(1)
 
     path = sys.argv[1]
@@ -21,7 +21,7 @@ def main():
         sys.exit(1)
 
     print(f"\n{ANSI_BOLD}{'═'*55}{ANSI_RESET}")
-    print(f"{ANSI_BOLD}  FLUX LANGUAGE  v0.1{ANSI_RESET}  {ANSI_DIM}probabilistic · typed · agent-first{ANSI_RESET}")
+    print(f"{ANSI_BOLD}  CRUX LANGUAGE  v0.1{ANSI_RESET}  {ANSI_DIM}probabilistic · typed · agent-first{ANSI_RESET}")
     print(f"{ANSI_BOLD}{'═'*55}{ANSI_RESET}")
     print(f"\n  {ANSI_DIM}source: {path}{ANSI_RESET}")
 
