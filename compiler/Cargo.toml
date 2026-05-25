@@ -1,0 +1,17 @@
+[package]
+name = "crux"
+version = "0.3.0"
+edition = "2021"
+
+[[bin]]
+name = "crux"
+path = "src/main.rs"
+
+[dependencies]
+colored = "2"
+rand = "0.8"
+thiserror = "1"
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
