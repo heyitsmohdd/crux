@@ -1,0 +1,15 @@
+// Exercises type annotation mismatch detection
+
+agent BadTyper capabilities[search, summarize] {
+
+  intent "wrong annotation" {
+    using search, summarize
+
+    // summarize returns Summary, not Page — checker should error
+    result: Uncertain<Page> = summarize("topic")
+
+    return result
+  }
+}
+
+run BadTyper."wrong annotation"()
