@@ -1,0 +1,19 @@
+// Exercises type annotation validation and working memory persistence
+
+agent Analyst capabilities[search, classify, extract] {
+
+  memory working lastQuery: str
+  memory working lastLabel: str
+
+  intent "classify topic" {
+    using search, classify, extract
+
+    results: Uncertain<Result[]> = search(topic)
+    label: Uncertain<Label>     = classify(results[0].snippet)
+    facts: Uncertain<str[]>     = extract(results[0].content)
+
+    return label
+  }
+}
+
+run Analyst."classify topic"("machine learning")
