@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use colored::Colorize;
-use rand::Rng;
 use thiserror::Error;
+use crate::backend::ToolBackend;
 use crate::nodes::*;
-use crate::anthropic;
 
 const CONFIDENCE_THRESHOLD: f64 = 0.80;
 
@@ -65,98 +64,16 @@ fn to_bool(v: &Value) -> bool {
     }
 }
 
-fn mock_search(query: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.88..=0.96_f64);
-    let q = query.replace(' ', "_");
-    let mut item1 = HashMap::new();
-    item1.insert("url".into(),     Value::Str(format!("https://wiki.example.com/{q}")));
-    item1.insert("title".into(),   Value::Str(format!("{query} — Overview")));
-    item1.insert("snippet".into(), Value::Str(format!("Comprehensive overview of {query}...")));
-    let mut item2 = HashMap::new();
-    item2.insert("url".into(),     Value::Str(format!("https://papers.example.com/{q}")));
-    item2.insert("title".into(),   Value::Str(format!("Recent advances in {query}")));
-    item2.insert("snippet".into(), Value::Str(format!("New research on {query} shows...")));
-    UncertainValue {
-        value: Value::List(vec![Value::Map(item1), Value::Map(item2)]),
-        confidence: (conf * 1000.0).round() / 1000.0,
-        type_name: "Result[]".into(),
-    }
-}
-
-fn mock_read_url(url: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.82..=0.94_f64);
-    let word_count = rand::thread_rng().gen_range(800..3000) as f64;
-    let mut m = HashMap::new();
-    m.insert("url".into(),        Value::Str(url.into()));
-    m.insert("content".into(),    Value::Str(format!("<article>Content from {url}. Key points: definition, history, applications.</article>")));
-    m.insert("word_count".into(), Value::Num(word_count));
-    UncertainValue { value: Value::Map(m), confidence: (conf * 1000.0).round() / 1000.0, type_name: "Page".into() }
-}
-
-fn mock_summarize(topic: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.74..=0.89_f64);
-    let mut m = HashMap::new();
-    m.insert("topic".into(),      Value::Str(topic.into()));
-    m.insert("summary".into(),    Value::Str(format!("{topic} is a rapidly evolving field. Key findings indicate promising developments in efficiency and accuracy.")));
-    m.insert("word_count".into(), Value::Num(150.0));
-    UncertainValue { value: Value::Map(m), confidence: (conf * 1000.0).round() / 1000.0, type_name: "Summary".into() }
-}
-
-fn mock_write_file(_path: &str, _content: &str) -> UncertainValue {
-    UncertainValue { value: Value::Bool(true), confidence: 0.99, type_name: "bool".into() }
-}
-
-fn mock_deploy(_svc: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.90..=0.98_f64);
-    UncertainValue { value: Value::Bool(true), confidence: (conf * 1000.0).round() / 1000.0, type_name: "bool".into() }
-}
-
-fn mock_http_get(url: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.85..=0.95_f64);
-    let mut m = HashMap::new();
-    m.insert("url".into(),    Value::Str(url.into()));
-    m.insert("status".into(), Value::Num(200.0));
-    m.insert("body".into(),   Value::Str(format!("{{\"data\": \"response from {url}\"}}")));
-    UncertainValue { value: Value::Map(m), confidence: (conf * 1000.0).round() / 1000.0, type_name: "Response".into() }
-}
-
-fn mock_http_post(url: &str, body: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.85..=0.95_f64);
-    let truncated: String = body.chars().take(50).collect();
-    let mut m = HashMap::new();
-    m.insert("url".into(),    Value::Str(url.into()));
-    m.insert("status".into(), Value::Num(201.0));
-    m.insert("body".into(),   Value::Str(format!("{{\"created\": true, \"sent\": \"{truncated}\"}}")));
-    UncertainValue { value: Value::Map(m), confidence: (conf * 1000.0).round() / 1000.0, type_name: "Response".into() }
-}
-
-fn mock_classify(text: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.70..=0.88_f64);
-    let label: String = text.chars().take(10).collect();
-    UncertainValue { value: Value::Str(format!("category:{label}")), confidence: (conf * 1000.0).round() / 1000.0, type_name: "Label".into() }
-}
-
-fn mock_extract(text: &str) -> UncertainValue {
-    let conf = rand::thread_rng().gen_range(0.75..=0.88_f64);
-    let prefix: String = text.chars().take(8).collect();
-    let items = vec![
-        Value::Str(format!("key_fact_1_{prefix}")),
-        Value::Str("key_fact_2".into()),
-        Value::Str("key_fact_3".into()),
-    ];
-    UncertainValue { value: Value::List(items), confidence: (conf * 1000.0).round() / 1000.0, type_name: "str[]".into() }
-}
-
 fn json_to_value(json: serde_json::Value, func: &str) -> (Value, String) {
     let type_name = match func {
-        "search"    => "Result[]",
-        "read_url"  => "Page",
-        "summarize" => "Summary",
-        "write_file" | "deploy" => "bool",
-        "http_get" | "http_post" => "Response",
-        "classify"  => "Label",
-        "extract"   => "str[]",
-        _           => "unknown",
+        "search"                   => "Result[]",
+        "read_url"                 => "Page",
+        "summarize"                => "Summary",
+        "write_file" | "deploy"    => "bool",
+        "http_get" | "http_post"   => "Response",
+        "classify"                 => "Label",
+        "extract"                  => "str[]",
+        _                          => "unknown",
     };
 
     let value = match json {
@@ -164,10 +81,10 @@ fn json_to_value(json: serde_json::Value, func: &str) -> (Value, String) {
         serde_json::Value::Number(n) => Value::Num(n.as_f64().unwrap_or(0.0)),
         serde_json::Value::String(s) => Value::Str(s),
         serde_json::Value::Array(items) => {
-            let vals: Vec<Value> = items.into_iter().map(|v| match v {
+            let vals = items.into_iter().map(|v| match v {
                 serde_json::Value::String(s) => Value::Str(s),
                 serde_json::Value::Object(m) => {
-                    let map: HashMap<String, Value> = m.into_iter()
+                    let map = m.into_iter()
                         .map(|(k, v)| (k, Value::Str(v.to_string().trim_matches('"').to_string())))
                         .collect();
                     Value::Map(map)
@@ -177,7 +94,7 @@ fn json_to_value(json: serde_json::Value, func: &str) -> (Value, String) {
             Value::List(vals)
         }
         serde_json::Value::Object(m) => {
-            let map: HashMap<String, Value> = m.into_iter()
+            let map = m.into_iter()
                 .map(|(k, v)| (k, Value::Str(v.to_string().trim_matches('"').to_string())))
                 .collect();
             Value::Map(map)
@@ -192,17 +109,17 @@ pub struct Runtime {
     pub tokens_used: u32,
     current_budget: Option<u32>,
     working_memory: HashMap<String, HashMap<String, Value>>,
-    api_key: Option<String>,
+    backend: Arc<dyn ToolBackend>,
 }
 
 impl Runtime {
-    pub fn new(program: &Program, api_key: Option<String>) -> Self {
+    pub fn new(program: &Program, backend: Arc<dyn ToolBackend>) -> Self {
         Self {
             agents: program.agents.iter().map(|a| (a.name.clone(), a.clone())).collect(),
             tokens_used: 0,
             current_budget: None,
             working_memory: HashMap::new(),
-            api_key,
+            backend,
         }
     }
 
@@ -336,7 +253,7 @@ impl Runtime {
         let env_snapshot = env.clone();
         let args_owned = args.to_vec();
         let agents_clone = self.agents.clone();
-        let api_key_clone = self.api_key.clone();
+        let backend_ref = Arc::clone(&self.backend);
 
         std::thread::scope(|scope| {
             for substep in substeps {
@@ -347,9 +264,15 @@ impl Runtime {
                     let name_clone = name.clone();
                     let expr_clone = expr.clone();
                     let agents_ref = agents_clone.clone();
-                    let key_clone = api_key_clone.clone();
+                    let backend_clone = Arc::clone(&backend_ref);
                     scope.spawn(move || {
-                        let mut mini_rt = Runtime { agents: agents_ref, tokens_used: 0, current_budget: None, working_memory: HashMap::new(), api_key: key_clone };
+                        let mut mini_rt = Runtime {
+                            agents: agents_ref,
+                            tokens_used: 0,
+                            current_budget: None,
+                            working_memory: HashMap::new(),
+                            backend: backend_clone,
+                        };
                         let val = mini_rt.eval_expr(&expr_clone, &env_clone, &args_clone);
                         results_ref.lock().unwrap().insert(name_clone, val);
                     });
@@ -499,10 +422,16 @@ impl Runtime {
             _ => acc,
         });
 
-        let mut result = if let Some(key) = self.api_key.clone() {
-            self.call_live(&key, func, &raw)
-        } else {
-            self.call_mock(func, &raw)
+        let uncertain = match self.backend.call(func, &raw) {
+            Ok(response) => {
+                self.tokens_used += response.tokens_used;
+                let (value, type_name) = json_to_value(response.value, func);
+                UncertainValue { value, confidence: response.confidence, type_name }
+            }
+            Err(e) => {
+                eprintln!("  {} {func}(): {e}", "⚠ backend error:".red());
+                UncertainValue { value: Value::Null, confidence: 0.0, type_name: "unknown".into() }
+            }
         };
 
         if let Some(budget) = self.current_budget {
@@ -511,44 +440,8 @@ impl Runtime {
             }
         }
 
-        result.confidence = (result.confidence * arg_conf * 1000.0).round() / 1000.0;
-        Value::Uncertain(Box::new(result))
-    }
-
-    fn call_live(&mut self, api_key: &str, func: &str, raw: &[String]) -> UncertainValue {
-        match anthropic::call_tool(api_key, func, raw) {
-            Ok(result) => {
-                self.tokens_used += result.tokens_used;
-                let (value, type_name) = json_to_value(result.value, func);
-                UncertainValue { value, confidence: result.confidence, type_name }
-            }
-            Err(e) => {
-                eprintln!("  {} {func}(): {e}", "⚠ API error:".red());
-                self.call_mock(func, raw)
-            }
-        }
-    }
-
-    fn call_mock(&mut self, func: &str, raw: &[String]) -> UncertainValue {
-        self.tokens_used += rand::thread_rng().gen_range(150..400);
-        match func {
-            "search"     => mock_search(raw.first().map(String::as_str).unwrap_or("")),
-            "read_url"   => mock_read_url(raw.first().map(String::as_str).unwrap_or("")),
-            "summarize"  => mock_summarize(raw.get(1).or(raw.first()).map(String::as_str).unwrap_or("")),
-            "write_file" => mock_write_file(
-                raw.first().map(String::as_str).unwrap_or(""),
-                raw.get(1).map(String::as_str).unwrap_or(""),
-            ),
-            "deploy"     => mock_deploy(raw.first().map(String::as_str).unwrap_or("")),
-            "http_get"   => mock_http_get(raw.first().map(String::as_str).unwrap_or("")),
-            "http_post"  => mock_http_post(
-                raw.first().map(String::as_str).unwrap_or(""),
-                raw.get(1).map(String::as_str).unwrap_or(""),
-            ),
-            "classify"   => mock_classify(raw.first().map(String::as_str).unwrap_or("")),
-            "extract"    => mock_extract(raw.first().map(String::as_str).unwrap_or("")),
-            _ => UncertainValue { value: Value::Null, confidence: 0.5, type_name: "unknown".into() },
-        }
+        let final_conf = (uncertain.confidence * arg_conf * 1000.0).round() / 1000.0;
+        Value::Uncertain(Box::new(UncertainValue { confidence: final_conf, ..uncertain }))
     }
 
     fn print_result(&self, value: &Value) {

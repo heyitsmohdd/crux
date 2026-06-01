@@ -1,31 +1,33 @@
+mod backend;
 mod lexer;
 mod nodes;
 mod parser;
 mod checker;
 mod runtime;
 mod anthropic;
+mod mock;
 
-use std::{env, fs, process};
+use std::{env, fs, process, sync::Arc};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-
-    let (path, mock_mode) = parse_args(&args);
+    let (path, force_mock) = parse_args(&args);
 
     let source = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("Error reading {path}: {e}");
         process::exit(1);
     });
 
-    let api_key = if mock_mode {
-        None
+    let backend: Arc<dyn backend::ToolBackend> = if force_mock {
+        Arc::new(mock::MockBackend)
+    } else if let Some(key) = anthropic::get_api_key() {
+        Arc::new(anthropic::AnthropicBackend::new(key))
     } else {
-        anthropic::get_api_key()
+        Arc::new(mock::MockBackend)
     };
 
-    let mode_label = if api_key.is_some() { "live  ANTHROPIC_API_KEY set" } else { "mock  (set ANTHROPIC_API_KEY for live)" };
     println!("\n  CRUX v0.3  —  {path}");
-    println!("  mode: {}", mode_label);
+    println!("  backend: {}", backend.name());
 
     let tokens = lexer::Lexer::new(&source).tokenize().unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -42,7 +44,7 @@ fn main() {
         process::exit(1);
     });
 
-    runtime::Runtime::new(&program, api_key).run(&program).unwrap_or_else(|e| {
+    runtime::Runtime::new(&program, backend).run(&program).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
