@@ -39,10 +39,30 @@
   color: var(--text-muted);
   font-size: 13px;
   transition: color 0.15s;
+  position: relative;
+}
+
+.link::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  width: 0;
+  height: 1px;
+  background: var(--text);
+  transition: width 0.2s ease;
 }
 
 .link:hover {
   color: var(--text);
+}
+
+.link:hover::after {
+  width: 100%;
+}
+
+.ctaWrap {
+  position: relative;
 }
 
 .cta {
@@ -54,9 +74,39 @@
   font-family: var(--font);
   transition: background 0.15s, border-color 0.15s;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .cta:hover {
   background: var(--bg-elevated);
   border-color: #444;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: fadeIn 0.12s ease;
+  z-index: 200;
+}
+
+.popover::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  right: 16px;
+  border: 5px solid transparent;
+  border-bottom-color: var(--border);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }

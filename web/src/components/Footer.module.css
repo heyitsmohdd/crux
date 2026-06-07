@@ -1,31 +1,190 @@
 .footer {
   border-top: 1px solid var(--border-subtle);
-  padding: 24px;
+  margin-top: 40px;
 }
 
-.inner {
+.waitlist {
+  padding: 48px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.waitlistInner {
   max-width: 960px;
   margin: 0 auto;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.logo {
+.waitlistHeading {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.waitlistSub {
   font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.waitlistDone {
+  font-size: 13px;
+  color: #4ade80;
+  padding: 16px 0;
+}
+
+.form {
+  display: flex;
+  border: 1px solid var(--border);
+  max-width: 680px;
+}
+
+.input {
+  flex: 1;
+  background: var(--bg-elevated);
+  border: none;
+  outline: none;
+  padding: 14px 18px;
+  font-family: var(--font);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.input::placeholder {
   color: var(--text-dim);
 }
 
-.right {
+.subscribeBtn {
+  background: var(--text);
+  color: var(--bg);
+  border: none;
+  padding: 14px 24px;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 600;
+  transition: opacity 0.15s;
+  white-space: nowrap;
+}
+
+.subscribeBtn:hover {
+  opacity: 0.85;
+}
+
+.linkGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.gridLinkWrap {
+  position: relative;
+  display: flex;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.gridLinkWrap:last-child {
+  border-right: none;
+}
+
+.gridLink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 24px 16px;
+  font-size: 14px;
+  color: var(--text-muted);
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  background: none;
+  font-family: var(--font);
+  transition: color 0.15s, background 0.15s;
+  text-align: center;
+  position: relative;
+}
+
+.gridLink:last-child {
+  border-right: none;
+}
+
+.gridLinkWrap .gridLink {
+  border-right: none;
+}
+
+.gridLink:hover {
+  color: var(--text);
+  background: var(--bg-elevated);
+}
+
+.gridLink span {
+  position: relative;
+}
+
+.gridLink span::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  width: 0;
+  height: 1px;
+  background: var(--text);
+  transition: width 0.2s ease;
+}
+
+.gridLink:hover span::after {
+  width: 100%;
+}
+
+.popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: fadeIn 0.12s ease;
+}
+
+.popover::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--border);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(4px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.bottom {
+  display: flex;
+  justify-content: center;
+  gap: 32px;
+  padding: 20px 24px;
   font-size: 12px;
   color: var(--text-dim);
 }
 
-.link {
-  color: var(--text-muted);
-  transition: color 0.15s;
-}
+@media (max-width: 600px) {
+  .linkGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 
-.link:hover {
-  color: var(--text);
+  .form {
+    flex-direction: column;
+  }
+
+  .subscribeBtn {
+    border-top: 1px solid var(--border);
+  }
 }
