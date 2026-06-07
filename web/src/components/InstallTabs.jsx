@@ -1,15 +1,27 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import styles from './InstallTabs.module.css'
 
 const INSTALL_OPTIONS = [
-  { label: 'cargo', command: 'cargo install crux-lang' },
-  { label: 'git', command: 'git clone https://github.com/shariqattar/crux && cd crux/compiler && cargo build --release' },
-  { label: 'brew', command: 'brew install crux-lang  # coming soon' },
+  { label: 'git', command: 'git clone https://github.com/heyitsmohdd/crux && cd crux/compiler && cargo build --release' },
+  { label: 'cargo', comingSoon: true },
+  { label: 'brew', comingSoon: true },
 ]
 
 export default function InstallTabs() {
   const [activeIndex, setActiveIndex] = useState(0)
   const [copied, setCopied] = useState(false)
+  const [popoverIndex, setPopoverIndex] = useState(null)
+  const timerRef = useRef(null)
+
+  function handleTabClick(i) {
+    if (INSTALL_OPTIONS[i].comingSoon) {
+      setPopoverIndex(i)
+      clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => setPopoverIndex(null), 1000)
+    } else {
+      setActiveIndex(i)
+    }
+  }
 
   function handleCopy() {
     navigator.clipboard.writeText(INSTALL_OPTIONS[activeIndex].command)
@@ -17,21 +29,29 @@ export default function InstallTabs() {
     setTimeout(() => setCopied(false), 1800)
   }
 
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  const active = INSTALL_OPTIONS[activeIndex]
+
   return (
     <div className={styles.wrapper} id="install">
       <div className={styles.tabs}>
         {INSTALL_OPTIONS.map((opt, i) => (
-          <button
-            key={opt.label}
-            className={`${styles.tab} ${i === activeIndex ? styles.activeTab : ''}`}
-            onClick={() => setActiveIndex(i)}
-          >
-            {opt.label}
-          </button>
+          <div key={opt.label} className={styles.tabWrap}>
+            <button
+              className={`${styles.tab} ${i === activeIndex ? styles.activeTab : ''}`}
+              onClick={() => handleTabClick(i)}
+            >
+              {opt.label}
+            </button>
+            {popoverIndex === i && (
+              <div className={styles.popover}>adding soon</div>
+            )}
+          </div>
         ))}
       </div>
       <div className={styles.commandRow}>
-        <span className={styles.command}>{INSTALL_OPTIONS[activeIndex].command}</span>
+        <span className={styles.command}>{active.command}</span>
         <button className={styles.copyBtn} onClick={handleCopy}>
           {copied ? '✓' : '⎘'}
         </button>
