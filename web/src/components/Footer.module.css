@@ -1,0 +1,31 @@
+.footer {
+  border-top: 1px solid var(--border-subtle);
+  padding: 24px;
+}
+
+.inner {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.logo {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.right {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.link {
+  color: var(--text-muted);
+  transition: color 0.15s;
+}
+
+.link:hover {
+  color: var(--text);
+}
