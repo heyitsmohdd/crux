@@ -113,7 +113,7 @@ Runtime →  executes`,
       {
         type: 'code',
         lang: 'bash',
-        text: `git clone https://github.com/shariqattar/crux
+        text: `git clone https://github.com/heyitsmohdd/crux
 cd crux/compiler
 cargo build --release
 # binary at ./target/release/crux`,
