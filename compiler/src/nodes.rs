@@ -10,6 +10,7 @@ pub enum Expr {
     Attr { target: Box<Expr>, attr: String },
     Binary { left: Box<Expr>, op: String, right: Box<Expr> },
     Confidence(Box<Expr>),
+    AgentCall { agent: String, intent: String, args: Vec<Expr> },
 }
 
 #[derive(Debug, Clone)]

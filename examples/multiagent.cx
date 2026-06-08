@@ -1,0 +1,30 @@
+agent Researcher capabilities[search, read_url, summarize] {
+
+  intent "research {topic}" {
+    using search, read_url, summarize
+    budget tokens = 8000
+    terminate when confidence(summary) > 0.8 or attempts > 3
+
+    results = search(topic)
+    parallel {
+      page1 = read_url(results[0].url)
+      page2 = read_url(results[1].url)
+    }
+    summary = summarize(page1.content, topic)
+    return summary
+  }
+}
+
+agent Writer capabilities[write_file] {
+
+  intent "write report {topic}" {
+    using write_file
+    budget tokens = 2000
+
+    research = Researcher."research {topic}"(topic)
+    saved = write_file("output/report.txt", research.summary)
+    return saved
+  }
+}
+
+run Writer."write report {topic}"("quantum computing")

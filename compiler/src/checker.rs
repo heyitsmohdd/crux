@@ -56,6 +56,8 @@ pub struct Checker {
     current_caps: Vec<String>,
     source_lines: Vec<String>,
     source_file: String,
+    intent_returns: HashMap<(String, String), InferredType>,
+    current_agent_name: String,
 }
 
 impl Checker {
@@ -67,6 +69,8 @@ impl Checker {
             current_caps: Vec::new(),
             source_lines: Vec::new(),
             source_file: String::new(),
+            intent_returns: HashMap::new(),
+            current_agent_name: String::new(),
         }
     }
 
@@ -123,6 +127,7 @@ impl Checker {
         println!("\n  {} {}", "agent".cyan(), agent.name.bold().cyan());
         println!("  {}", format!("capabilities: [{}]", agent.capabilities.join(", ")).dimmed());
         self.current_caps = agent.capabilities.clone();
+        self.current_agent_name = agent.name.clone();
         for intent in &agent.intents {
             self.check_intent(agent, intent);
         }
@@ -152,10 +157,17 @@ impl Checker {
             }
         }
         self.type_env.clear();
-        self.infer_steps(&intent.steps);
+        let return_type = self.infer_steps(&intent.steps);
+        if let Some(rt) = return_type {
+            self.intent_returns.insert(
+                (agent.name.clone(), intent.description.clone()),
+                rt,
+            );
+        }
     }
 
-    fn infer_steps(&mut self, steps: &[Step]) {
+    fn infer_steps(&mut self, steps: &[Step]) -> Option<InferredType> {
+        let mut last_return: Option<InferredType> = None;
         for step in steps {
             match step {
                 Step::Assign { name, type_ann, expr, line } => {
@@ -191,9 +203,11 @@ impl Checker {
                 Step::Return(expr) => {
                     let inferred = self.infer_expr(expr);
                     self.print_type_line("return", &inferred, 4);
+                    last_return = Some(inferred);
                 }
             }
         }
+        last_return
     }
 
     fn check_type_annotation(&mut self, name: &str, type_ann: &Option<String>, inferred: &InferredType, line: usize) {
@@ -247,7 +261,21 @@ impl Checker {
                 InferredType::new("bool", l.confidence.min(r.confidence))
             }
             Expr::Confidence(_) => InferredType::new("float", 1.0),
+            Expr::AgentCall { agent, intent, .. } => self.infer_agent_call(agent, intent),
         }
+    }
+
+    fn infer_agent_call(&mut self, agent: &str, intent: &str) -> InferredType {
+        if let Some(rt) = self.intent_returns.get(&(agent.to_string(), intent.to_string())) {
+            let rt = rt.clone();
+            println!("    {} {}.\"{}\": {}", "→ call".blue(), agent.bold(), intent.dimmed(), rt.to_string().blue());
+            return rt;
+        }
+        // Forward reference or unknown agent — warn, don't error
+        self.warnings.push(format!(
+            "agent call {agent}.\"{intent}\" — return type not yet resolved (forward reference?)"
+        ));
+        InferredType::new("unknown", 0.8)
     }
 
     fn infer_call(&mut self, func: &str, args: &[Expr]) -> InferredType {
@@ -504,5 +532,81 @@ mod tests {
 
         assert!(sum_t.confidence < read_t.confidence, "summarize confidence should be less than read_url");
         assert!(read_t.confidence < search_t.confidence, "read_url with uncertain arg should be less than search alone");
+    }
+
+    // ── Multi-agent tests ─────────────────────────────────────────────────
+
+    #[test]
+    fn agent_call_resolves_return_type() {
+        let c = run_checker(r#"
+            agent Researcher capabilities[search, summarize] {
+              intent "research topic" {
+                using search, summarize
+                results = search("quantum computing")
+                summary = summarize(results[0].snippet, "quantum computing")
+                return summary
+              }
+            }
+            agent Writer capabilities[write_file] {
+              intent "write report" {
+                using write_file
+                research = Researcher."research topic"()
+                saved = write_file("out.txt", research.summary)
+                return saved
+              }
+            }
+            run Writer."write report"()
+        "#);
+        assert_eq!(c.error_count(), 0, "valid multi-agent program should have no errors");
+    }
+
+    #[test]
+    fn agent_call_return_type_propagates_to_caller() {
+        let c = run_checker(r#"
+            agent Researcher capabilities[search] {
+              intent "search" {
+                using search
+                r = search("topic")
+                return r
+              }
+            }
+            agent Caller capabilities[summarize] {
+              intent "call and summarize" {
+                using summarize
+                data = Researcher."search"()
+                summary = summarize(data[0].snippet, "topic")
+                return summary
+              }
+            }
+            run Caller."call and summarize"()
+        "#);
+        assert_eq!(c.error_count(), 0);
+        // Researcher."search" resolves to Result[], so data[0].snippet is str — valid
+    }
+
+    #[test]
+    fn forward_agent_reference_is_warning_not_error() {
+        // Writer declared before Researcher — forward reference
+        let c = run_checker(r#"
+            agent Writer capabilities[write_file] {
+              intent "write" {
+                using write_file
+                data = Researcher."research"()
+                saved = write_file("out.txt", data.summary)
+                return saved
+              }
+            }
+            agent Researcher capabilities[search] {
+              intent "research" {
+                using search
+                r = search("topic")
+                return r
+              }
+            }
+            run Writer."write"()
+        "#);
+        // Forward reference → warning, not error
+        assert_eq!(c.error_count(), 0);
+        assert!(c.warning_count() > 0, "forward reference should produce a warning");
     }
 }

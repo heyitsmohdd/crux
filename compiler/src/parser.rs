@@ -327,8 +327,28 @@ impl Parser {
                         node = Expr::Index { target: Box::new(node), index: Box::new(idx) };
                     } else if self.check(&TT::Dot) {
                         self.advance();
-                        let attr = self.expect(TT::Ident, "attribute name")?.value;
-                        node = Expr::Attr { target: Box::new(node), attr };
+                        if self.check(&TT::Str) {
+                            // Agent."intent desc"(args) — cross-agent call
+                            let intent = self.advance().value;
+                            self.expect(TT::LParen, "agent call arguments")?;
+                            let mut call_args = Vec::new();
+                            while !self.check_either(&TT::RParen, &TT::Eof) {
+                                call_args.push(self.parse_expr()?);
+                                self.match_tt(&TT::Comma);
+                            }
+                            self.expect(TT::RParen, "")?;
+                            let agent = match node {
+                                Expr::Ident(ref name) => name.clone(),
+                                _ => return Err(ParseError {
+                                    line: tok.line,
+                                    msg: "agent name must be a simple identifier".into(),
+                                }),
+                            };
+                            node = Expr::AgentCall { agent, intent, args: call_args };
+                        } else {
+                            let attr = self.expect(TT::Ident, "attribute name")?.value;
+                            node = Expr::Attr { target: Box::new(node), attr };
+                        }
                     } else {
                         break;
                     }

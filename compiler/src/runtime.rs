@@ -401,12 +401,63 @@ impl Runtime {
                     }
                 }
             }
+            Expr::AgentCall { agent, intent, args: call_args } => {
+                let evaled: Vec<Value> = call_args.iter()
+                    .map(|a| self.eval_expr(a, env, args))
+                    .collect();
+                self.eval_agent_call(agent, intent, &evaled)
+            }
             Expr::Confidence(target) => {
                 let t = self.eval_expr(target, env, args);
                 match t {
                     Value::Uncertain(u) => Value::Num(u.confidence),
                     _ => Value::Num(1.0),
                 }
+            }
+        }
+    }
+
+    fn eval_agent_call(&mut self, agent_name: &str, intent_desc: &str, call_args: &[Value]) -> Value {
+        let agent = match self.agents.get(agent_name).cloned() {
+            Some(a) => a,
+            None => {
+                eprintln!("  {} unknown agent '{agent_name}'", "⚠ call error:".red());
+                return Value::Null;
+            }
+        };
+        let intent = match agent.intents.iter().find(|i| i.description == intent_desc).cloned() {
+            Some(i) => i,
+            None => {
+                eprintln!("  {} intent \"{intent_desc}\" not found in {agent_name}", "⚠ call error:".red());
+                return Value::Null;
+            }
+        };
+
+        println!("\n  {} {}.\"{intent_desc}\"", "⤷ calling".blue().bold(), agent_name.bold().blue());
+
+        let mut sub_env: HashMap<String, Value> = self.working_memory
+            .get(agent_name)
+            .cloned()
+            .unwrap_or_default();
+
+        match self.execute_intent(&intent, call_args, &mut sub_env) {
+            Ok(result) => {
+                let working_names: Vec<String> = agent.memories.iter()
+                    .filter(|m| m.scope == "working")
+                    .map(|m| m.name.clone())
+                    .collect();
+                let mem = self.working_memory.entry(agent_name.to_string()).or_default();
+                for key in &working_names {
+                    if let Some(val) = sub_env.get(key) {
+                        mem.insert(key.clone(), val.clone());
+                    }
+                }
+                println!("  {} {}.\"{intent_desc}\"", "⤷ returned".blue(), agent_name.blue());
+                result
+            }
+            Err(e) => {
+                eprintln!("  {} {e}", "⚠ agent call failed:".red());
+                Value::Null
             }
         }
     }
