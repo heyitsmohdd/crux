@@ -14,7 +14,7 @@ pub enum Expr {
 
 #[derive(Debug, Clone)]
 pub enum Step {
-    Assign { name: String, type_ann: Option<String>, expr: Expr },
+    Assign { name: String, type_ann: Option<String>, expr: Expr, line: usize },
     Return(Expr),
     Parallel(Vec<Step>),
     Transaction(Vec<Step>),

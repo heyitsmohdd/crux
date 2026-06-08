@@ -1,0 +1,71 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Crux",
+  "scopeName": "source.crux",
+  "fileTypes": ["cx"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords-control" },
+    { "include": "#keywords-declaration" },
+    { "include": "#uncertain-type" },
+    { "include": "#builtin-types" },
+    { "include": "#tool-calls" },
+    { "include": "#numbers" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "name": "comment.line.double-slash.crux",
+      "match": "//.*$"
+    },
+    "strings": {
+      "name": "string.quoted.double.crux",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.crux", "match": "\\\\." }
+      ]
+    },
+    "keywords-control": {
+      "name": "keyword.control.crux",
+      "match": "\\b(return|parallel|transaction|terminate|when|run|or|and)\\b"
+    },
+    "keywords-declaration": {
+      "name": "keyword.other.crux",
+      "match": "\\b(agent|intent|capabilities|using|budget|tokens|memory|working|longterm|episodic|confidence)\\b"
+    },
+    "uncertain-type": {
+      "name": "support.type.crux",
+      "match": "\\bUncertain\\b"
+    },
+    "builtin-types": {
+      "name": "entity.name.type.crux",
+      "match": "\\b(Result|Page|Summary|Response|Label|bool|str|int|float)\\b(?!\\s*[\\(=])"
+    },
+    "tool-calls": {
+      "name": "entity.name.function.crux",
+      "match": "\\b([a-z_][a-zA-Z0-9_]*)(?=\\s*\\()"
+    },
+    "numbers": {
+      "name": "constant.numeric.crux",
+      "match": "\\b[0-9]+\\.?[0-9]*\\b"
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.crux",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.crux",
+          "match": "[><=!]+"
+        },
+        {
+          "name": "punctuation.separator.crux",
+          "match": "[,;:\\.]"
+        }
+      ]
+    }
+  }
+}

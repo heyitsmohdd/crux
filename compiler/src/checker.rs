@@ -44,11 +44,18 @@ fn tool_signature(name: &str) -> Option<(&'static str, f64)> {
     }
 }
 
+struct CheckDiag {
+    line: usize,
+    message: String,
+}
+
 pub struct Checker {
-    errors: Vec<String>,
+    errors: Vec<CheckDiag>,
     warnings: Vec<String>,
     type_env: HashMap<String, InferredType>,
     current_caps: Vec<String>,
+    source_lines: Vec<String>,
+    source_file: String,
 }
 
 impl Checker {
@@ -58,10 +65,15 @@ impl Checker {
             warnings: Vec::new(),
             type_env: HashMap::new(),
             current_caps: Vec::new(),
+            source_lines: Vec::new(),
+            source_file: String::new(),
         }
     }
 
-    pub fn check(&mut self, program: &Program) -> Result<(), CheckError> {
+    pub fn check(&mut self, program: &Program, source: &str, file: &str) -> Result<(), CheckError> {
+        self.source_lines = source.lines().map(String::from).collect();
+        self.source_file = file.to_string();
+
         println!("\n{}", "─".repeat(55).bold());
         println!("{}", "  TYPE & CAPABILITY CHECK".bold());
         println!("{}", "─".repeat(55).bold());
@@ -72,8 +84,9 @@ impl Checker {
 
         if !self.errors.is_empty() {
             println!("\n{}", format!("  ERRORS ({})", self.errors.len()).red().bold());
-            for e in &self.errors {
-                println!("  {}", format!("✗ {e}").red());
+            for diag in &self.errors {
+                println!("  {}", format!("✗ {}", diag.message).red());
+                self.print_snippet(diag.line);
             }
             return Err(CheckError(format!("{} type error(s) found", self.errors.len())));
         }
@@ -89,6 +102,23 @@ impl Checker {
         Ok(())
     }
 
+    fn print_snippet(&self, line: usize) {
+        if line == 0 { return; }
+        if let Some(src) = self.source_lines.get(line - 1) {
+            println!("    {} {}:{}",
+                "──▶".dimmed(),
+                self.source_file.dimmed(),
+                line.to_string().dimmed()
+            );
+            println!("    {} {} {}",
+                format!("{:>4}", line).dimmed(),
+                "│".dimmed(),
+                src.trim()
+            );
+            println!();
+        }
+    }
+
     fn check_agent(&mut self, agent: &AgentDecl) {
         println!("\n  {} {}", "agent".cyan(), agent.name.bold().cyan());
         println!("  {}", format!("capabilities: [{}]", agent.capabilities.join(", ")).dimmed());
@@ -102,10 +132,13 @@ impl Checker {
         println!("\n    {} \"{}\"", "intent".cyan(), intent.description.dimmed());
         for tool in &intent.using {
             if !self.current_caps.contains(tool) {
-                self.errors.push(format!(
-                    "Agent '{}' uses tool '{}' in intent \"{}\" but '{}' not in capabilities",
-                    agent.name, tool, intent.description, tool
-                ));
+                self.errors.push(CheckDiag {
+                    line: 0,
+                    message: format!(
+                        "agent '{}' uses tool '{}' in intent \"{}\" but '{}' not declared in capabilities",
+                        agent.name, tool, intent.description, tool
+                    ),
+                });
             } else {
                 println!("    {} {}", "✓ cap:".green(), tool);
             }
@@ -113,7 +146,7 @@ impl Checker {
         if let Some(term) = &intent.terminate {
             if term.max_attempts.is_none() {
                 self.warnings.push(format!(
-                    "Intent \"{}\" has no max_attempts — termination not guaranteed",
+                    "intent \"{}\" has no max_attempts — termination not guaranteed",
                     intent.description
                 ));
             }
@@ -125,18 +158,18 @@ impl Checker {
     fn infer_steps(&mut self, steps: &[Step]) {
         for step in steps {
             match step {
-                Step::Assign { name, type_ann, expr } => {
+                Step::Assign { name, type_ann, expr, line } => {
                     let inferred = self.infer_expr(expr);
-                    self.check_type_annotation(name, type_ann, &inferred);
+                    self.check_type_annotation(name, type_ann, &inferred, *line);
                     self.print_type_line(name, &inferred, 4);
                     self.type_env.insert(name.clone(), inferred);
                 }
                 Step::Parallel(substeps) => {
                     println!("\n    {}", "⟳ parallel block".cyan());
                     for substep in substeps {
-                        if let Step::Assign { name, type_ann, expr } = substep {
+                        if let Step::Assign { name, type_ann, expr, line } = substep {
                             let inferred = self.infer_expr(expr);
-                            self.check_type_annotation(name, type_ann, &inferred);
+                            self.check_type_annotation(name, type_ann, &inferred, *line);
                             self.print_type_line(name, &inferred, 6);
                             self.type_env.insert(name.clone(), inferred);
                         }
@@ -146,9 +179,9 @@ impl Checker {
                 Step::Transaction(substeps) => {
                     println!("\n    {}", "⟲ transaction block".cyan());
                     for substep in substeps {
-                        if let Step::Assign { name, type_ann, expr } = substep {
+                        if let Step::Assign { name, type_ann, expr, line } = substep {
                             let inferred = self.infer_expr(expr);
-                            self.check_type_annotation(name, type_ann, &inferred);
+                            self.check_type_annotation(name, type_ann, &inferred, *line);
                             self.print_type_line(name, &inferred, 6);
                             self.type_env.insert(name.clone(), inferred);
                         }
@@ -163,7 +196,7 @@ impl Checker {
         }
     }
 
-    fn check_type_annotation(&mut self, name: &str, type_ann: &Option<String>, inferred: &InferredType) {
+    fn check_type_annotation(&mut self, name: &str, type_ann: &Option<String>, inferred: &InferredType, line: usize) {
         let Some(declared) = type_ann else { return };
 
         let declared_inner = declared
@@ -172,8 +205,6 @@ impl Checker {
         let inferred_inner = inferred.name.trim_end_matches("[]");
         let declared_base = declared_inner.trim_end_matches("[]");
 
-        let declared_is_uncertain = declared.starts_with("Uncertain<");
-
         if declared_base.eq_ignore_ascii_case(inferred_inner)
             || declared_inner == inferred.name
             || declared_base == inferred_inner
@@ -181,15 +212,15 @@ impl Checker {
             return;
         }
 
-        if inferred.name == "unknown" {
-            return;
-        }
+        if inferred.name == "unknown" { return; }
 
-        let _ = declared_is_uncertain;
-        self.errors.push(format!(
-            "'{name}' declared as {declared} but inferred as {} — type mismatch",
-            inferred
-        ));
+        self.errors.push(CheckDiag {
+            line,
+            message: format!(
+                "'{}' declared as {} but inferred as {}",
+                name, declared, inferred
+            ),
+        });
     }
 
     fn infer_expr(&mut self, expr: &Expr) -> InferredType {
@@ -221,7 +252,7 @@ impl Checker {
 
     fn infer_call(&mut self, func: &str, args: &[Expr]) -> InferredType {
         let Some((return_type, base_conf)) = tool_signature(func) else {
-            self.warnings.push(format!("Unknown tool '{func}' — no type signature"));
+            self.warnings.push(format!("unknown tool '{func}' — no type signature"));
             return InferredType::new("unknown", 0.5);
         };
         let arg_conf = args.iter().fold(1.0f64, |acc, arg| {

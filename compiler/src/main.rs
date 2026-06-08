@@ -39,7 +39,7 @@ fn main() {
         process::exit(1);
     });
 
-    checker::Checker::new().check(&program).unwrap_or_else(|e| {
+    checker::Checker::new().check(&program, &source, path).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });

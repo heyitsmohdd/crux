@@ -248,7 +248,9 @@ impl Parser {
     }
 
     fn parse_assign_step(&mut self) -> Result<Step, ParseError> {
-        let name = self.expect(TT::Ident, "variable name")?.value;
+        let name_tok = self.expect(TT::Ident, "variable name")?;
+        let name = name_tok.value;
+        let line = name_tok.line;
         let type_ann = if self.match_tt(&TT::Colon) {
             Some(self.parse_type_name()?)
         } else {
@@ -256,7 +258,7 @@ impl Parser {
         };
         self.expect(TT::Equals, "")?;
         let expr = self.parse_expr()?;
-        Ok(Step::Assign { name, type_ann, expr })
+        Ok(Step::Assign { name, type_ann, expr, line })
     }
 
     fn parse_expr(&mut self) -> Result<Expr, ParseError> {
