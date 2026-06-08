@@ -263,6 +263,9 @@ impl Checker {
         InferredType::new(return_type, final_conf)
     }
 
+    pub fn error_count(&self) -> usize { self.errors.len() }
+    pub fn warning_count(&self) -> usize { self.warnings.len() }
+
     fn print_type_line(&self, name: &str, typ: &InferredType, indent: usize) {
         let pad = " ".repeat(indent);
         let type_str = typ.to_string();
@@ -274,5 +277,232 @@ impl Checker {
             type_str.red().to_string()
         };
         println!("{}{} : {}", pad, format!("{name:<15}").dimmed(), colored_type);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer;
+    use crate::parser;
+
+    fn run_checker(source: &str) -> Checker {
+        let tokens = lexer::Lexer::new(source).tokenize().expect("lex failed");
+        let program = parser::Parser::new(tokens).parse().expect("parse failed");
+        let mut c = Checker::new();
+        let _ = c.check(&program, source, "test.cx");
+        c
+    }
+
+    fn bare_checker() -> Checker {
+        let mut c = Checker::new();
+        c.source_lines = vec![];
+        c.source_file = "test.cx".into();
+        c
+    }
+
+    // ── Pipeline tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn valid_program_no_errors() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                using search
+                x = search("query")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 0);
+        assert_eq!(c.warning_count(), 0);
+    }
+
+    #[test]
+    fn undeclared_capability_is_error() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                using write_file
+                x = write_file("path", "data")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 1);
+        assert!(c.errors[0].message.contains("write_file"));
+    }
+
+    #[test]
+    fn multiple_undeclared_capabilities_all_reported() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                using write_file, deploy
+                x = write_file("p", "c")
+                y = deploy("svc")
+                return y
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 2);
+    }
+
+    #[test]
+    fn type_annotation_mismatch_is_error() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                using search
+                x: Uncertain<Page> = search("query")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 1);
+        assert!(c.errors[0].message.contains("Page"));
+        assert!(c.errors[0].message.contains("Result"));
+    }
+
+    #[test]
+    fn correct_type_annotation_passes() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                using search
+                x: Uncertain<Result[]> = search("query")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 0);
+    }
+
+    #[test]
+    fn type_error_carries_source_line() {
+        let source = "agent R capabilities[search] {\n  intent \"run\" {\n    using search\n    x: Uncertain<Page> = search(\"q\")\n    return x\n  }\n}\nrun R.\"run\"()";
+        let c = run_checker(source);
+        assert_eq!(c.error_count(), 1);
+        assert!(c.errors[0].line > 0, "error should carry a source line");
+    }
+
+    #[test]
+    fn missing_max_attempts_is_warning_not_error() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                using search
+                terminate when confidence(x) > 0.8
+                x = search("query")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 0);
+        assert_eq!(c.warning_count(), 1);
+    }
+
+    #[test]
+    fn unknown_tool_is_warning_not_error() {
+        let c = run_checker(r#"
+            agent R capabilities[mystery] {
+              intent "run" {
+                using mystery
+                x = mystery("arg")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 0);
+        assert_eq!(c.warning_count(), 1);
+        assert!(c.warnings[0].contains("mystery"));
+    }
+
+    // ── Confidence math tests ─────────────────────────────────────────────
+
+    #[test]
+    fn search_base_confidence_is_0_92() {
+        let mut c = bare_checker();
+        let t = c.infer_call("search", &[Expr::Str("query".into())]);
+        assert_eq!(t.name, "Result[]");
+        assert!((t.confidence - 0.92).abs() < 1e-4, "got {}", t.confidence);
+    }
+
+    #[test]
+    fn read_url_base_confidence_is_0_88() {
+        let mut c = bare_checker();
+        let t = c.infer_call("read_url", &[Expr::Str("https://example.com".into())]);
+        assert_eq!(t.name, "Page");
+        assert!((t.confidence - 0.88).abs() < 1e-4, "got {}", t.confidence);
+    }
+
+    #[test]
+    fn literal_args_preserve_base_confidence() {
+        let mut c = bare_checker();
+        // literal string arg has conf=1.0, so final = base_conf unchanged
+        let t = c.infer_call("classify", &[Expr::Str("some text".into())]);
+        assert!((t.confidence - 0.78).abs() < 1e-4, "got {}", t.confidence);
+    }
+
+    #[test]
+    fn chained_call_reduces_confidence() {
+        let mut c = bare_checker();
+        // Set up page with read_url confidence (0.88)
+        c.type_env.insert("page".into(), InferredType::new("Page", 0.88));
+        let t = c.infer_call("summarize", &[
+            Expr::Ident("page".into()),
+            Expr::Str("topic".into()),
+        ]);
+        assert_eq!(t.name, "Summary");
+        // 0.85 * (0.88 * 1.0) = 0.748
+        assert!((t.confidence - 0.748).abs() < 1e-4, "got {}", t.confidence);
+        // must be less than both base confs
+        assert!(t.confidence < 0.85);
+        assert!(t.confidence < 0.88);
+    }
+
+    #[test]
+    fn all_tool_confidences_in_0_to_1() {
+        let tools = [
+            "search", "read_url", "summarize", "write_file",
+            "http_get", "http_post", "deploy", "classify", "extract",
+        ];
+        for tool in &tools {
+            let mut c = bare_checker();
+            let t = c.infer_call(tool, &[Expr::Str("arg".into())]);
+            assert!(
+                t.confidence >= 0.0 && t.confidence <= 1.0,
+                "{tool} confidence {} out of [0,1]", t.confidence
+            );
+        }
+    }
+
+    #[test]
+    fn multi_hop_confidence_is_monotonically_decreasing() {
+        // search → read_url → summarize: each step should produce lower confidence
+        let mut c = bare_checker();
+        let search_t = c.infer_call("search", &[Expr::Str("q".into())]);
+        c.type_env.insert("results".into(), search_t.clone());
+
+        // simulate results[0] (index strips [] from type name, keeps confidence)
+        c.type_env.insert("first".into(), InferredType::new("Result", search_t.confidence));
+
+        let read_t = c.infer_call("read_url", &[Expr::Ident("first".into())]);
+        c.type_env.insert("page".into(), read_t.clone());
+
+        let sum_t = c.infer_call("summarize", &[
+            Expr::Ident("page".into()),
+            Expr::Str("topic".into()),
+        ]);
+
+        assert!(sum_t.confidence < read_t.confidence, "summarize confidence should be less than read_url");
+        assert!(read_t.confidence < search_t.confidence, "read_url with uncertain arg should be less than search alone");
     }
 }
