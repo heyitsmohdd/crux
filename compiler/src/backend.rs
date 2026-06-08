@@ -1,6 +1,7 @@
 pub struct ToolResponse {
     pub value: serde_json::Value,
     pub confidence: f64,
+    pub schema_score: f64,
     pub tokens_used: u32,
 }
 

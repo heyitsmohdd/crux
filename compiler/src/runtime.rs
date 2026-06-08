@@ -16,6 +16,7 @@ pub struct UncertainValue {
     pub value: Value,
     pub confidence: f64,
     pub type_name: String,
+    pub schema_score: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -351,9 +352,10 @@ impl Runtime {
                                 value: item,
                                 confidence: u.confidence,
                                 type_name: u.type_name.replace("[]", ""),
+                                schema_score: u.schema_score,
                             }))
                         }
-                        other => Value::Uncertain(Box::new(UncertainValue { value: other, confidence: u.confidence, type_name: u.type_name })),
+                        other => Value::Uncertain(Box::new(UncertainValue { value: other, confidence: u.confidence, type_name: u.type_name, schema_score: u.schema_score })),
                     }
                     Value::List(items) => items.get(i).cloned().unwrap_or(Value::Null),
                     other => other,
@@ -367,6 +369,7 @@ impl Runtime {
                             value: m.get(attr).cloned().unwrap_or(Value::Null),
                             confidence: u.confidence,
                             type_name: "str".into(),
+                            schema_score: u.schema_score,
                         })),
                         _ => Value::Uncertain(u),
                     }
@@ -476,12 +479,17 @@ impl Runtime {
         let uncertain = match self.backend.call(func, &raw) {
             Ok(response) => {
                 self.tokens_used += response.tokens_used;
+                if response.schema_score < 0.99 {
+                    println!("  {} {func}() schema {:.0}% — missing/null fields reduce confidence",
+                        "⚠ partial:".yellow(),
+                        response.schema_score * 100.0);
+                }
                 let (value, type_name) = json_to_value(response.value, func);
-                UncertainValue { value, confidence: response.confidence, type_name }
+                UncertainValue { value, confidence: response.confidence, type_name, schema_score: response.schema_score }
             }
             Err(e) => {
                 eprintln!("  {} {func}(): {e}", "⚠ backend error:".red());
-                UncertainValue { value: Value::Null, confidence: 0.0, type_name: "unknown".into() }
+                UncertainValue { value: Value::Null, confidence: 0.0, type_name: "unknown".into(), schema_score: 0.0 }
             }
         };
 
@@ -506,6 +514,9 @@ impl Runtime {
                 };
                 println!("  type       : {}", u.type_name);
                 println!("  confidence : {colored_conf}");
+                if u.schema_score < 0.99 {
+                    println!("  schema     : {}", format!("{:.0}% complete — missing fields reduced confidence", u.schema_score * 100.0).yellow());
+                }
                 match &u.value {
                     Value::Map(m) => {
                         for (k, v) in m {
@@ -540,7 +551,12 @@ impl Runtime {
                 } else {
                     conf_str.red().to_string()
                 };
-                println!("{}→ {:<12} {} {}", pad, name, colored_conf, u.type_name.dimmed());
+                let schema_tag = if u.schema_score < 0.99 {
+                    format!(" {}", format!("[schema:{:.0}%]", u.schema_score * 100.0).red())
+                } else {
+                    String::new()
+                };
+                println!("{}→ {:<12} {}{} {}", pad, name, colored_conf, schema_tag, u.type_name.dimmed());
             }
             other => println!("{}→ {:<12} {}", pad, name, other.as_display().dimmed()),
         }

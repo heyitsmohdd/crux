@@ -22,7 +22,7 @@ impl ToolBackend for MockBackend {
             _            => (Value::Null, 0.5),
         };
 
-        Ok(ToolResponse { value, confidence: round3(confidence), tokens_used })
+        Ok(ToolResponse { value, confidence: round3(confidence), schema_score: 1.0, tokens_used })
     }
 
     fn name(&self) -> &'static str { "mock" }
