@@ -92,6 +92,10 @@ export default function CodeExample() {
                 <span className={styles.bulletDot} style={{ color: '#4ade80' }}>▸</span>
                 <span>parallel and transaction are syntax, not imports</span>
               </div>
+              <div className={styles.bullet}>
+                <span className={styles.bulletDot} style={{ color: '#fbbf24' }}>▸</span>
+                <span>v1 adds needs effects, Belief&lt;T&gt;, and provider-substituted tests</span>
+              </div>
             </div>
           </div>
 

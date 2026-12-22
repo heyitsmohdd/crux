@@ -28,33 +28,6 @@
   margin-bottom: 8px;
 }
 
-.waitlistDone {
-  font-size: 13px;
-  color: #4ade80;
-  padding: 16px 0;
-}
-
-.form {
-  display: flex;
-  border: 1px solid var(--border);
-  max-width: 680px;
-}
-
-.input {
-  flex: 1;
-  background: var(--bg-elevated);
-  border: none;
-  outline: none;
-  padding: 14px 18px;
-  font-family: var(--font);
-  font-size: 13px;
-  color: var(--text);
-}
-
-.input::placeholder {
-  color: var(--text-dim);
-}
-
 .subscribeBtn {
   display: inline-block;
   width: fit-content;
@@ -181,13 +154,5 @@
 @media (max-width: 600px) {
   .linkGrid {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .form {
-    flex-direction: column;
-  }
-
-  .subscribeBtn {
-    border-top: 1px solid var(--border);
   }
 }

@@ -17,6 +17,12 @@ export const DOC_SECTIONS = [
     ],
   },
   {
+    group: 'v1 (in progress)',
+    items: [
+      { slug: 'v1', label: 'v1 Overview' },
+    ],
+  },
+  {
     group: 'Runtime',
     items: [
       { slug: 'parallel',     label: 'parallel {}' },
@@ -41,12 +47,21 @@ export const DOC_PAGES = {
     anchors: ['Overview', 'What it is not', 'Architecture'],
     body: [
       {
+        type: 'h2',
+        text: 'Overview',
+        anchor: 'Overview',
+      },
+      {
         type: 'p',
         text: 'Crux is a programming language for AI agents. It gives you compile-time capability checking and probabilistic types — so bad agents are caught before they run, not after they fail in production.',
       },
       {
         type: 'p',
         text: 'Every agent declares its capabilities upfront. The checker validates every tool call against those declarations before execution starts. If an agent tries to use a tool it was not declared with, crux refuses to run it.',
+      },
+      {
+        type: 'p',
+        text: 'There are two surfaces right now. Files without a pragma use the v0.3 language documented here. Files that start with `crux 1;` opt into the in-progress v1 rewrite, which adds typed `needs` effects, refinements, Belief<T>, and compile-time provider-substituted tests. See the v1 Overview page for the implemented slice and the remaining work.',
       },
       {
         type: 'h2',
@@ -78,7 +93,7 @@ export const DOC_PAGES = {
 Parser  →  AST
    │
    ▼
-Checker →  type + capability errors  (stops here if any)
+Checker →  type + capability/effect errors  (stops here if any)
    │
    ▼
 Runtime →  executes`,
@@ -129,7 +144,7 @@ cargo build --release
   quickstart: {
     title: 'Quick Start',
     subtitle: 'Run your first agent in under a minute.',
-    anchors: ['Write an agent', 'Run it', 'What you see'],
+    anchors: ['Write an agent', 'Run it', 'What you see', 'Try v1'],
     body: [
       {
         type: 'h2',
@@ -207,13 +222,251 @@ ANTHROPIC_API_KEY=sk-... crux hello.cx`,
   ...
   return: Uncertain<Summary, p=0.78>`,
       },
+      {
+        type: 'h2',
+        text: 'Try v1',
+        anchor: 'Try v1',
+      },
+      {
+        type: 'p',
+        text: 'The v1 rewrite opts in with a pragma. Create hello_v1.cx:',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `crux 1;
+
+tool echo(message: Str) -> Str
+  from host "echo"
+  needs { llm }
+  quality 0.92
+  readonly;
+
+agent Researcher {
+  needs { llm }
+
+  intent research(topic: Str) -> Belief<Str>
+    needs { llm }
+  {
+    let result = echo(topic)?;
+    return result;
+  }
+}
+
+run Researcher.research("quantum computing");`,
+      },
+      {
+        type: 'code',
+        lang: 'bash',
+        text: `crux check hello_v1.cx
+crux run --mock hello_v1.cx`,
+      },
+      {
+        type: 'p',
+        text: 'v1 is still in progress. The v1 Overview page lists what the current checker and mock runtime support and what is still planned.',
+      },
+    ],
+  },
+
+  v1: {
+    title: 'v1 Overview',
+    subtitle: 'The v1 rewrite, currently in progress.',
+    anchors: ['Status', 'Effects', 'Belief and refinements', 'Provider tests', 'Budgets', 'Diagnostics', 'Not implemented'],
+    body: [
+      {
+        type: 'p',
+        text: 'v1 files opt in with a `crux 1;` pragma as the first non-comment line. Files without the pragma keep using the v0.3 checker, so both surfaces can coexist while the rewrite lands.',
+      },
+      {
+        type: 'h2',
+        text: 'Status',
+        anchor: 'Status',
+      },
+      {
+        type: 'p',
+        text: 'The current v1 slice implements typed effects, P0 bounds and refinement checks, Belief<T> typing, compile-time test provider coverage, budget validation, coded diagnostics, and a mock runtime for the acceptance examples. It is not a complete implementation of docs/spec/v1.md yet.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `crux 1;
+
+tool echo(message: Str) -> Str
+  from host "echo"
+  needs { llm }
+  quality 0.92
+  readonly;
+
+agent Researcher {
+  needs { llm }
+
+  intent research(topic: Str) -> Belief<Str>
+    needs { llm }
+    budget { tokens: 10000, calls: 20, wall: 60s }
+  {
+    let result = echo(topic)?;
+
+    ensure confidence(result) >= 0.80
+      else error("low_confidence", "below threshold", true);
+
+    return result;
+  }
+}
+
+run Researcher.research("quantum computing");`,
+      },
+      {
+        type: 'h2',
+        text: 'Effects',
+        anchor: 'Effects',
+      },
+      {
+        type: 'p',
+        text: 'Every callable declares the effects it needs. A caller must hold every effect its callee needs, and an intent cannot require an effect outside its agent declaration.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `tool read_url(url: Str) -> Page
+  from host "read_url"
+  needs { net.get("*.example.com") }
+  quality 0.95
+  readonly;
+
+agent Researcher {
+  needs { llm, net.get("*.example.com") }
+
+  intent research(topic: Str) -> Belief<Summary>
+    needs { llm, net.get("*.example.com") }
+  {
+    let page = read_url("https://api.example.com/page")?;
+    let summary = summarize(page.content, topic)?;
+    return summary;
+  }
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Calling an effect that is not declared in needs is E_EFFECT_UNCOVERED. Delegating to a function or intent whose effects the caller does not hold is E_DELEGATION. An intent that needs more than its agent is E_EFFECT_OUTSIDE_AGENT.',
+      },
+      {
+        type: 'h2',
+        text: 'Belief and refinements',
+        anchor: 'Belief and refinements',
+      },
+      {
+        type: 'p',
+        text: 'v1 replaces the v0.3 Uncertain<T> with Belief<T>. Use confidence(x) to read the score, confident(cond, min) to turn a condition into a checked guard, and checked(x, min) to get an Option. Control-flow conditions must be plain Bool; a Belief<Bool> is E_CONDITION_BELIEF.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `let results = search(topic)?;
+
+ensure confident(len(results) > 0, 0.80)
+  else error("empty", "search returned no results", true);
+
+let first = results[0];
+let summary = summarize(first.snippet, topic)?;
+
+ensure confidence(summary) >= 0.80
+  else error("low_confidence", "summary below 0.80", true);`,
+      },
+      {
+        type: 'p',
+        text: 'The checker proves P0 bounds facts such as len(xs) > 0 before an index, and rejects unproven indexing with E_BOUNDS_UNPROVEN. Refinements such as { u: Str | len(u) > 0 } are checked for literals and rejected with E_REFINE_UNPROVEN when they cannot hold. Reading .value on a Belief<T> warns with W_UNCHECKED_BELIEF, or errors with E_UNCHECKED_BELIEF under --strict.',
+      },
+      {
+        type: 'h2',
+        text: 'Provider tests',
+        anchor: 'Provider tests',
+      },
+      {
+        type: 'p',
+        text: 'A test substitutes the outside world with providers. If the test reaches an effect it did not substitute, the checker rejects it before the test runs.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `test "research with fake world" {
+  with {
+    llm = scripted_llm("[]"),
+    net = fixture_net("{}"),
+    fs = mem_fs(),
+    clock = fixed_clock(1700)
+  };
+
+  let summary = Researcher.research("quantum computing")?;
+
+  ensure confidence(summary) >= 0.80
+    else fail("confidence below 0.80");
+}`,
+      },
+      {
+        type: 'p',
+        text: 'A missing provider is E_TEST_EFFECT_UNPROVIDED. Binding the wrong provider kind to a slot is E_PROVIDER_KIND. `crux test <file.cx>` checks coverage and runs the tests against the mock providers.',
+      },
+      {
+        type: 'h2',
+        text: 'Budgets',
+        anchor: 'Budgets',
+      },
+      {
+        type: 'p',
+        text: 'v1 budgets are structured clauses with tokens, calls, wall and usd. The P0 checker accepts tokens, calls and wall, rejects malformed or negative values with E_BUDGET_INVALID, and rejects usd as a later-phase feature.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `budget { tokens: 10000, calls: 20, wall: 60s }`,
+      },
+      {
+        type: 'p',
+        text: 'The mock runtime enforces token and call limits before tool dispatch. Exceeding a limit stops the run with budget_exceeded and writes a trace.',
+      },
+      {
+        type: 'h2',
+        text: 'Diagnostics',
+        anchor: 'Diagnostics',
+      },
+      {
+        type: 'p',
+        text: 'Every diagnostic has a stable code, severity, message and source span. The v1 slice currently reports:',
+      },
+      {
+        type: 'code',
+        lang: 'text',
+        text: `E_SYNTAX
+E_TYPE_MISMATCH
+E_UNKNOWN_NAME
+E_CONDITION_BELIEF
+E_UNCHECKED_BELIEF
+E_BOUNDS_UNPROVEN
+E_REFINE_UNPROVEN
+E_REFINE_UNSUPPORTED
+E_EFFECT_UNCOVERED
+E_DELEGATION
+E_EFFECT_OUTSIDE_AGENT
+E_TEST_EFFECT_UNPROVIDED
+E_PROVIDER_KIND
+E_BUDGET_INVALID`,
+      },
+      {
+        type: 'h2',
+        text: 'Not implemented',
+        anchor: 'Not implemented',
+      },
+      {
+        type: 'p',
+        text: 'Incremental --watch rechecks, the WASM checker, system providers, MCP tooling, journal replay, calibration and eval, migration, longterm and episodic memory, and compensation execution are not implemented yet. The v1 mock runtime covers the acceptance examples, not the full runtime semantics in the spec.',
+      },
     ],
   },
 
   agents: {
     title: 'Agents',
     subtitle: 'The top-level unit of a Crux program.',
-    anchors: ['Declaration', 'Capabilities', 'Memory declarations'],
+    anchors: ['Declaration', 'Capabilities', 'v1 effects', 'Memory declarations'],
     body: [
       {
         type: 'h2',
@@ -251,6 +504,32 @@ ANTHROPIC_API_KEY=sk-... crux hello.cx`,
   }
 }
 // ✗ Agent 'BrokenAgent' uses tool 'deploy' but 'deploy' not in capabilities`,
+      },
+      {
+        type: 'h2',
+        text: 'v1 effects',
+        anchor: 'v1 effects',
+      },
+      {
+        type: 'p',
+        text: 'In v1, flat capabilities become typed needs effects. The agent declares the effects its intents may use, and each intent declares the subset it needs. Calls that reach an unheld effect are rejected with E_EFFECT_UNCOVERED, E_DELEGATION, or E_EFFECT_OUTSIDE_AGENT.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `crux 1;
+
+agent Researcher {
+  needs { llm, net.get("*.example.com") }
+
+  intent research(topic: Str) -> Belief<Summary>
+    needs { llm, net.get("*.example.com") }
+  {
+    // calls to tools or other intents must be covered here
+    let summary = summarize(topic)?;
+    return summary;
+  }
+}`,
       },
       {
         type: 'h2',
@@ -338,7 +617,7 @@ ANTHROPIC_API_KEY=sk-... crux hello.cx`,
   types: {
     title: 'Types',
     subtitle: 'Uncertain<T> and how confidence propagates.',
-    anchors: ['Uncertain<T>', 'Confidence propagation', 'Type checking'],
+    anchors: ['Uncertain<T>', 'Confidence propagation', 'Type checking', 'v1 Belief<T>'],
     body: [
       {
         type: 'h2',
@@ -385,6 +664,29 @@ summarize(results, ..) → Uncertain<Summary,  p=0.92 × 0.85 = 0.78>`,
         text: `// ✗ declared Page, inferred Summary
 result: Uncertain<Page> = summarize(page, topic)
 // ✗ 'result' declared as Uncertain<Page> but inferred as Uncertain<Summary>`,
+      },
+      {
+        type: 'h2',
+        text: 'v1 Belief<T>',
+        anchor: 'v1 Belief<T>',
+      },
+      {
+        type: 'p',
+        text: 'v1 uses Belief<T> instead of Uncertain<T>. Tool calls return Result<Belief<T>, Error>, so `?` unwraps transport and schema failures while keeping the confidence attached to the value.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `let summary = summarize(content, topic)?;   // Belief<Summary>
+
+ensure confidence(summary) >= 0.80
+  else error("low_confidence", "below threshold", true);
+
+return summary;`,
+      },
+      {
+        type: 'p',
+        text: 'Reading .value discards confidence and provenance: the checker warns with W_UNCHECKED_BELIEF, or fails with E_UNCHECKED_BELIEF under --strict. Use confident(cond, min) for control flow, checked(x, min) for an Option, and refinement types such as { u: Str | len(u) > 0 } for static obligations.',
       },
     ],
   },
@@ -473,12 +775,13 @@ result: Uncertain<Page> = summarize(page, topic)
         type: 'code',
         lang: 'bash',
         text: `crux [--mock] <file.cx>
+crux run [--mock] <file.cx>
 crux check [--strict] <file.cx>
 crux test <file.cx>`,
       },
       {
         type: 'p',
-        text: 'Files without a pragma use the v0.3 surface. Files that start with `crux 1;` opt into the in-progress v1 checker. `crux test` currently supports v1 sources and checks test provider coverage.',
+        text: 'Files without a pragma use the v0.3 surface. Files that start with `crux 1;` opt into the in-progress v1 checker. `crux test` currently supports v1 sources: it checks test provider coverage and runs the tests against substituted mock providers.',
       },
       {
         type: 'h2',
@@ -509,7 +812,7 @@ crux test <file.cx>`,
   examples: {
     title: 'Examples',
     subtitle: 'Real .cx programs to copy from.',
-    anchors: ['Research agent', 'Deploy agent', 'Bad agent'],
+    anchors: ['Research agent', 'Deploy agent', 'Bad agent', 'v1 examples'],
     body: [
       {
         type: 'h2',
@@ -587,6 +890,55 @@ run DeployAgent."write and deploy config"()`,
   }
 }
 // ✗ Agent 'BrokenAgent' uses tool 'deploy' but 'deploy' not in capabilities`,
+      },
+      {
+        type: 'h2',
+        text: 'v1 examples',
+        anchor: 'v1 examples',
+      },
+      {
+        type: 'p',
+        text: 'The v1 acceptance example in the repository is examples/v1/research.cx. It declares tools with needs effects, uses refinements and Belief<Summary>, substitutes providers in a test, and runs the intent with the mock runtime.',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `crux 1;
+
+tool summarize(content: Str, topic: Str) -> Summary
+  from host "summarize"
+  needs { llm }
+  quality 0.95
+  readonly;
+
+agent Researcher {
+  needs { llm }
+
+  intent research(topic: { t: Str | len(t) > 0 }) -> Belief<Summary>
+    needs { llm }
+  {
+    let summary = summarize(topic, topic)?;
+
+    ensure confidence(summary) >= 0.80
+      else error("low_confidence", "summary below 0.80", true);
+
+    return summary;
+  }
+}
+
+test "research with fake world" {
+  with { llm = scripted_llm("[]") };
+
+  let summary = Researcher.research("quantum computing")?;
+  ensure confidence(summary) >= 0.80
+    else fail("confidence below 0.80");
+}
+
+run Researcher.research("quantum computing");`,
+      },
+      {
+        type: 'p',
+        text: 'The bad examples each fail with one intended code: bad_effect.cx → E_EFFECT_UNCOVERED, bad_delegation.cx → E_DELEGATION, bad_bounds.cx → E_BOUNDS_UNPROVEN, bad_provider.cx → E_TEST_EFFECT_UNPROVIDED, bad_type.cx → E_TYPE_MISMATCH, and bad_budget_invalid.cx → E_BUDGET_INVALID. bad_budget.cx passes the checker but stops at runtime with budget_exceeded.',
       },
     ],
   },

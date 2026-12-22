@@ -13,9 +13,9 @@ const NUM_COLOR = '#fb923c'
 const TOKEN_RULES = [
   { regex: /\/\/.*/g, cls: 'comment' },
   { regex: /"[^"]*"/g, cls: 'str' },
-  { regex: /\bUncertain<[^>]+>/g, cls: 'type' },
-  { regex: /\b(agent|intent|using|budget|terminate|when|or|parallel|transaction|memory|working|longterm|episodic|run|return|tokens)\b/g, cls: 'kw' },
-  { regex: /\b(search|read_url|summarize|write_file|deploy|confidence|classify|extract|http_get|http_post)\b/g, cls: 'fn' },
+  { regex: /\b(Uncertain|Belief)<[^>]+>/g, cls: 'type' },
+  { regex: /\b(agent|intent|using|budget|terminate|when|or|parallel|transaction|memory|working|longterm|episodic|run|return|tokens|needs|tool|record|enum|type|fn|from|host|mcp|server|test|with|ensure|else|error|fail|confidence|confident|checked|let|mut|if|match|for|in|while|retry|until|import|as|readonly|idempotent|quality|compensate|crux)\b/g, cls: 'kw' },
+  { regex: /\b(search|read_url|summarize|write_file|deploy|confidence|classify|extract|http_get|http_post|scripted_llm|fixture_net|mem_fs|fixed_clock|fixture_mcp)\b/g, cls: 'fn' },
   { regex: /\b\d+(\.\d+)?\b/g, cls: 'num' },
 ]
 

@@ -4,15 +4,15 @@ const FEATURES = [
   {
     tag: 'safety',
     title: 'Catch bad agents before they run.',
-    body: 'Capability checking is pre-execution. If an agent uses a tool it wasn\'t declared with, crux refuses to start it. Not a runtime warning — a compiler error.',
-    example: '✗ Agent uses \'deploy\' but \'deploy\' not in capabilities',
+    body: 'v0.3 agents declare capabilities; v1 agents declare typed needs effects. Either way, a call outside the declaration is a compiler error, not a runtime warning.',
+    example: '✗ tool needs net.get(...) — caller holds llm only',
     exampleColor: 'red',
   },
   {
     tag: 'types',
-    title: 'Uncertain<T> is a first-class type.',
-    body: 'Every LLM call returns an Uncertain value with a confidence score. Confidence propagates through your program — multiplicatively across calls, visibly in the type.',
-    example: 'summary : Uncertain<Summary, p=0.69>',
+    title: 'Uncertain<T> and Belief<T>.',
+    body: 'v0.3 model calls return Uncertain<T>. v1 returns Belief<T>, with confidence, provenance, and refinement checks visible in the type.',
+    example: 'summary : Belief<Summary, p=0.69>',
     exampleColor: 'amber',
   },
   {
@@ -25,7 +25,7 @@ const FEATURES = [
   {
     tag: 'backend',
     title: 'Mock or real — same .cx file.',
-    body: 'No API key? Runs with mock backend. Set ANTHROPIC_API_KEY and the same program routes to Claude. Pluggable ToolBackend trait means any provider.',
+    body: 'v0.3 runs with a mock backend or Claude. v1 currently has a mock runtime for acceptance examples; system providers are still planned.',
     example: 'backend: anthropic (claude-3-5-sonnet)',
     exampleColor: 'green',
   },

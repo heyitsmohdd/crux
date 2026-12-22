@@ -1,20 +1,7 @@
-import { useState, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import styles from './Nav.module.css'
 
 export default function Nav() {
-  const [showPopover, setShowPopover] = useState(false)
-  const timerRef = useRef(null)
-
-  function handleInstallClick(e) {
-    e.preventDefault()
-    setShowPopover(true)
-    clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setShowPopover(false), 1000)
-  }
-
-  useEffect(() => () => clearTimeout(timerRef.current), [])
-
   return (
     <nav className={styles.nav}>
       <div className={styles.inner}>
@@ -33,10 +20,9 @@ export default function Nav() {
         </div>
 
         <div className={styles.ctaWrap}>
-          <button className={styles.cta} onClick={handleInstallClick}>
+          <Link to="/docs/install" className={styles.cta}>
             ↓ Install
-          </button>
-          {showPopover && <div className={styles.popover}>adding soon</div>}
+          </Link>
         </div>
       </div>
     </nav>
