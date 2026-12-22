@@ -1,77 +1,39 @@
 # Crux
 
-A programming language for AI agents. File extension: `.cx`
+A programming language for AI agents. File extension: `.cx`.
+
+> **Status: early development.** The Rust compiler in `compiler/` implements the
+> v0.3 surface and an initial v1 checker/runtime slice. Crux is
+> not published on crates.io and no release is guaranteed yet.
 
 ---
 
 ## Problem
 
-Writing agent programs today is ad-hoc Python — LLM outputs are untyped strings, wrong tool use crashes at runtime, parallel calls require async boilerplate, and there's no built-in retry or rollback.
+Agent programs are usually ad-hoc scripts: model outputs are untyped strings,
+tool calls can escape their declared authority, parallel and retry logic is
+hand-rolled, and budgets fail after the bill arrives.
+
+Crux makes those boundaries explicit and checks them before execution.
 
 ---
 
-## What works now
+## v0.3 (legacy surface)
 
-**Capability checking** — agent declares which tools it can use. Checker verifies every call before execution starts. Bad programs never run.
-
-```
-agent BrokenAgent capabilities[search, summarize] {
-  intent "deploy without permission" {
-    using search, deploy   // 'deploy' not in capabilities
-  }
-}
-// ✗ error before runtime
-```
-
-**Probabilistic types** — every LLM call returns `Uncertain<T>` with a confidence score. Confidence propagates through assignments automatically.
-
-```
-results : Uncertain<Result[], p=0.92>
-summary : Uncertain<Summary, p=0.69>   // low → triggers retry
-```
-
-**`parallel {}`** — steps inside run on real threads. Next line waits for all.
-
-**`transaction {}`** — steps succeed or fail together. On failure, env rolls back to pre-transaction state.
-
-**Auto-retry + human escalation** — `terminate when confidence(x) > 0.80 or attempts > 3`. If threshold never met, flags result for human review.
-
----
-
-## Running it
-
-Requires: Rust (for the binary) or Python 3.
-
-```bash
-# Rust binary (recommended)
-cd compiler && cargo build --release
-./target/release/crux --mock examples/research.cx    # mock LLM
-ANTHROPIC_API_KEY=sk-... ./target/release/crux examples/research.cx  # live
-
-# Python interpreter
-python3 main.py examples/research.cx
-python3 main.py examples/bad_agent.cx   # capability violation
-```
-
----
-
-## Example
+The original Rust compiler checks agents with flat capabilities, typed
+`Uncertain<T>` values, delegated authority, budgets, `parallel`, `transaction`,
+and `terminate`/retry clauses. It can run against a mock backend or an
+Anthropic-backed backend.
 
 ```crux
 agent Researcher capabilities[search, read_url, summarize] {
   intent "research {topic}" {
     using search, read_url, summarize
-    budget tokens = 3000
+    budget tokens = 10000
     terminate when confidence(summary) > 0.8 or attempts > 3
 
     results: Uncertain<Result[]> = search(topic)
-
-    parallel {
-      page1 = read_url(results[0].url)
-      page2 = read_url(results[1].url)
-    }
-
-    summary: Uncertain<Summary> = summarize(page1, topic)
+    summary: Uncertain<Summary> = summarize(results[0].snippet, topic)
     return summary
   }
 }
@@ -79,34 +41,129 @@ agent Researcher capabilities[search, read_url, summarize] {
 run Researcher."research {topic}"("quantum computing")
 ```
 
----
-
-## Project structure
-
-```
-src/              Python interpreter (Stage 1)
-  lexer.py        tokenizer
-  parser.py       recursive descent parser
-  nodes.py        AST node definitions
-  checker.py      capability checking + type inference
-  runtime.py      interpreter, parallel, transactions
-compiler/         Rust implementation (Stage 2+)
-  src/
-    lexer.rs
-    parser.rs
-    checker.rs
-    runtime.rs
-    anthropic.rs  Anthropic API client
-    nodes.rs
-    main.rs
-examples/
-  research.cx     two-agent demo
-  bad_agent.cx    capability violation
-  type_check.cx   type annotation mismatch
-  bad_types.cx    pre-execution type error
-main.py           Python CLI entry
-```
+Files without a version pragma continue to use the v0.3 path.
 
 ---
 
-*Early development. Semantics subject to change.*
+## v1 (rewrite in progress)
+
+v1 files opt in with a `crux 1;` pragma. The design target is
+[`docs/spec/v1.md`](docs/spec/v1.md).
+
+Implemented in the current slice:
+
+- `needs { ... }` effect declarations and coverage checks
+  (`E_EFFECT_UNCOVERED`, `E_DELEGATION`, `E_EFFECT_OUTSIDE_AGENT`).
+- Records, enums, type aliases, refinements, functions, tools, agents and intents.
+- P0 bounds proofs with `ensure confident(len(xs) > 0, p)` facts
+  (`E_BOUNDS_UNPROVEN`).
+- `Belief<T>` typing, `confidence`, `confident`, `checked`, `.value` warnings,
+  and `Belief<Bool>` control-flow rejection (`E_CONDITION_BELIEF`).
+- Compile-time test provider coverage (`E_TEST_EFFECT_UNPROVIDED`,
+  `E_PROVIDER_KIND`).
+- Budget validation (`E_BUDGET_INVALID`) and mock runtime budget enforcement
+  before tool dispatch.
+- Coded diagnostics with source spans.
+- `crux check`, `crux test` and `crux run --mock` for the v1 subset.
+
+Not implemented yet: incremental `--watch` rechecks, the WASM checker, system
+providers, MCP tooling, journal replay, calibration/eval, migration, longterm
+and episodic memory, and compensation execution. The v1 mock runtime covers the
+acceptance examples, not the full runtime semantics in the spec.
+
+```crux
+crux 1;
+
+agent Researcher {
+  needs { llm, net.get("*.example.com") }
+
+  intent research(topic: Str) -> Belief<Summary>
+    needs { llm, net.get("*.example.com") }
+    budget { tokens: 10000, calls: 20, wall: 60s }
+  {
+    let results = search(topic)?;
+
+    ensure confident(len(results) > 0, 0.80)
+      else error("empty", "search returned no results", true);
+
+    let page = read_url(results[0].url)?;
+    let summary = summarize(page.content, topic)?;
+
+    ensure confidence(summary) >= 0.80
+      else error("low_confidence", "summary below 0.80", true);
+
+    return summary;
+  }
+}
+```
+
+See [`examples/v1/research.cx`](examples/v1/research.cx) for the full example
+including a provider-substituted test and a `run` statement.
+
+---
+
+## Build and test
+
+Requires Rust (edition 2021).
+
+```bash
+cd compiler
+cargo build --release
+./target/release/crux --version
+
+# v0.3 examples
+./target/release/crux check ../examples/research.cx
+./target/release/crux --mock ../examples/research.cx
+
+# v1 examples
+./target/release/crux check ../examples/v1/research.cx
+./target/release/crux test ../examples/v1/research.cx
+./target/release/crux run --mock ../examples/v1/research.cx
+
+# tests
+cargo test --release
+```
+
+The v1 bad examples fail with their intended diagnostic codes:
+
+```bash
+./target/release/crux check ../examples/v1/bad_effect.cx       # E_EFFECT_UNCOVERED
+./target/release/crux check ../examples/v1/bad_delegation.cx   # E_DELEGATION
+./target/release/crux check ../examples/v1/bad_bounds.cx       # E_BOUNDS_UNPROVEN
+./target/release/crux check ../examples/v1/bad_provider.cx     # E_TEST_EFFECT_UNPROVIDED
+./target/release/crux check ../examples/v1/bad_type.cx         # E_TYPE_MISMATCH
+./target/release/crux run --mock ../examples/v1/bad_budget.cx  # budget_exceeded
+```
+
+---
+
+## Website
+
+The landing page and docs live in `web/` (React + Vite) and use a black,
+monospace design.
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+---
+
+## Layout
+
+```
+compiler/           Rust compiler and CLI
+  src/              v0.3 lexer/parser/checker/runtime/backends
+  src/v1/           v1 AST, lexer, parser, checker, mock runtime
+examples/           v0.3 examples
+examples/real/      larger v0.3 example flows
+examples/v1/        v1 acceptance and bad examples
+docs/spec/v1.md     canonical v1 implementation target
+editors/vscode/     v0.3 syntax highlighting
+web/                website and docs site
+```
+
+---
+
+*Early development. Semantics are subject to change.*

@@ -1,10 +1,7 @@
-__pycache__/
-*.pyc
-*.pyo
 .DS_Store
 compiler/target/
-.claude/
-CONTEXT.md
+.crux/
+crux-trace.jsonl
 .env
 .env.*
 *.env
