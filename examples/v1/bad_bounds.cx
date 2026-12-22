@@ -1,0 +1,19 @@
+crux 1;
+
+record Item { url: Str }
+
+tool list_items() -> List<Item>
+  from host "list_items"
+  needs {}
+  quality 0.9
+  readonly;
+
+agent Bad {
+  needs {}
+
+  intent first() -> Belief<Item> needs {} {
+    let items = list_items()?;
+    let first = items[0];
+    return first;
+  }
+}
