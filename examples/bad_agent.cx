@@ -1,5 +1,5 @@
 // This agent tries to use 'deploy' but doesn't declare it.
-// Flux catches this at type-check time — never reaches runtime.
+// Crux catches this at type-check time — never reaches runtime.
 
 agent BrokenAgent capabilities[search, summarize] {
 

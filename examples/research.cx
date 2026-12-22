@@ -1,4 +1,4 @@
-// Crux Language v0.1 — Research Agent Demo
+// Crux Language v0.3 — Research Agent Demo
 // Demonstrates: probabilistic types, capability checking,
 // intent/instruction separation, parallel execution, transactions
 
@@ -9,7 +9,7 @@ agent Researcher capabilities[search, read_url, summarize] {
 
   intent "research {topic}" {
     using search, read_url, summarize
-    budget tokens = 3000
+    budget tokens = 10000
     terminate when confidence(summary) > 0.8 or attempts > 3
 
     results: Uncertain<Result[]> = search(topic)
@@ -29,7 +29,7 @@ agent DeployAgent capabilities[write_file, deploy] {
 
   intent "write and deploy config" {
     using write_file, deploy
-    budget tokens = 500
+    budget tokens = 2000
 
     transaction {
       written: Uncertain<bool> = write_file("config.json", "data")

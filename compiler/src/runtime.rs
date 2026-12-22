@@ -11,6 +11,14 @@ const CONFIDENCE_THRESHOLD: f64 = 0.80;
 #[error("Runtime error: {0}")]
 pub struct RuntimeError(pub String);
 
+#[derive(Debug)]
+struct BranchOutcome {
+    value: Value,
+    tokens_used: u32,
+    trace: Vec<serde_json::Value>,
+    budget_error: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UncertainValue {
     pub value: Value,
@@ -113,6 +121,7 @@ pub struct Runtime {
     backend: Arc<dyn ToolBackend>,
     allowed_tools: HashSet<String>,
     trace: Vec<serde_json::Value>,
+    budget_exceeded: Option<String>,
 }
 
 impl Runtime {
@@ -125,6 +134,7 @@ impl Runtime {
             backend,
             allowed_tools: HashSet::new(),
             trace: Vec::new(),
+            budget_exceeded: None,
         }
     }
 
@@ -151,6 +161,7 @@ impl Runtime {
         self.tokens_used = 0;
         self.current_budget = intent.budget_tokens;
         self.trace.clear();
+        self.budget_exceeded = None;
 
         let agent_name = run_stmt.agent.clone();
         let mut env: HashMap<String, Value> = self.working_memory
@@ -163,7 +174,13 @@ impl Runtime {
         }
 
         let args: Vec<Value> = run_stmt.args.iter().map(|a| self.eval_expr(a, &env, &[])).collect();
-        let result = self.execute_intent(&intent, &args, &mut env)?;
+        let result = match self.execute_intent(&intent, &agent.capabilities, &args, &mut env, None) {
+            Ok(result) => result,
+            Err(e) => {
+                self.write_error_trace(&run_stmt.agent, &run_stmt.intent_desc, &e.to_string());
+                return Err(e);
+            }
+        };
 
         let agent_decl = self.agents.get(&agent_name).cloned();
         if let Some(decl) = agent_decl {
@@ -207,8 +224,40 @@ impl Runtime {
         }
     }
 
-    fn execute_intent(&mut self, intent: &IntentDecl, args: &[Value], env: &mut HashMap<String, Value>) -> Result<Value, RuntimeError> {
-        self.allowed_tools = intent.using.iter().cloned().collect();
+    fn write_error_trace(&self, agent: &str, intent: &str, error: &str) {
+        let trace_doc = serde_json::json!({
+            "agent": agent,
+            "intent": intent,
+            "steps": self.trace,
+            "error": error,
+            "tokens_used": self.tokens_used,
+            "budget": self.current_budget,
+        });
+        if let Ok(json) = serde_json::to_string_pretty(&trace_doc) {
+            if std::fs::write("crux-trace.json", json).is_ok() {
+                println!("  {}", "trace → crux-trace.json".dimmed());
+            }
+        }
+    }
+
+    fn execute_intent(
+        &mut self,
+        intent: &IntentDecl,
+        agent_caps: &[String],
+        args: &[Value],
+        env: &mut HashMap<String, Value>,
+        parent_allowed: Option<&HashSet<String>>,
+    ) -> Result<Value, RuntimeError> {
+        let mut allowed: HashSet<String> = if intent.using.is_empty() {
+            agent_caps.iter().cloned().collect()
+        } else {
+            intent.using.iter().cloned().collect()
+        };
+        // Authority attenuation: a callee can never use more than the caller holds.
+        if let Some(parent) = parent_allowed {
+            allowed.retain(|tool| parent.contains(tool));
+        }
+        self.allowed_tools = allowed;
 
         if let Some(budget) = intent.budget_tokens {
             println!("\n  {}", format!("budget: {budget} tokens").dimmed());
@@ -251,6 +300,9 @@ impl Runtime {
             match step {
                 Step::Assign { name, expr, .. } => {
                     let value = self.eval_expr(expr, env, args);
+                    if let Some(msg) = self.budget_exceeded.clone() {
+                        return Err(RuntimeError(msg));
+                    }
                     self.print_step(name, &value, 2);
                     if let Value::Uncertain(u) = &value {
                         self.trace.push(serde_json::json!({
@@ -264,12 +316,21 @@ impl Runtime {
                 }
                 Step::Parallel(substeps) => {
                     result = self.run_parallel(substeps, env, args);
+                    if let Some(msg) = self.budget_exceeded.clone() {
+                        return Err(RuntimeError(msg));
+                    }
                 }
                 Step::Transaction(substeps) => {
                     result = self.run_transaction(substeps, env, args);
+                    if let Some(msg) = self.budget_exceeded.clone() {
+                        return Err(RuntimeError(msg));
+                    }
                 }
-                Step::Return(expr) => {
+                Step::Return(expr, _) => {
                     result = self.eval_expr(expr, env, args);
+                    if let Some(msg) = self.budget_exceeded.clone() {
+                        return Err(RuntimeError(msg));
+                    }
                 }
             }
         }
@@ -287,12 +348,14 @@ impl Runtime {
         }).collect();
         println!("\n  {}", format!("⟳ parallel[{}]", names.join(", ")).blue());
 
-        let shared_results: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
+        let shared_results: Arc<Mutex<HashMap<String, BranchOutcome>>> = Arc::new(Mutex::new(HashMap::new()));
         let env_snapshot = env.clone();
         let args_owned = args.to_vec();
         let agents_clone = self.agents.clone();
         let backend_ref = Arc::clone(&self.backend);
         let allowed_tools_clone = self.allowed_tools.clone();
+        let parent_tokens = self.tokens_used;
+        let parent_budget = self.current_budget;
 
         std::thread::scope(|scope| {
             for substep in substeps {
@@ -308,27 +371,55 @@ impl Runtime {
                     scope.spawn(move || {
                         let mut mini_rt = Runtime {
                             agents: agents_ref,
-                            tokens_used: 0,
-                            current_budget: None,
+                            tokens_used: parent_tokens,
+                            current_budget: parent_budget,
                             working_memory: HashMap::new(),
                             backend: backend_clone,
                             allowed_tools: tools_clone,
                             trace: Vec::new(),
+                            budget_exceeded: None,
                         };
                         let val = mini_rt.eval_expr(&expr_clone, &env_clone, &args_clone);
-                        results_ref.lock().unwrap().insert(name_clone, val);
+                        let outcome = BranchOutcome {
+                            value: val,
+                            tokens_used: mini_rt.tokens_used.saturating_sub(parent_tokens),
+                            trace: mini_rt.trace,
+                            budget_error: mini_rt.budget_exceeded,
+                        };
+                        results_ref.lock().unwrap().insert(name_clone, outcome);
                     });
                 }
             }
         });
 
-        let mut results = Arc::try_unwrap(shared_results).unwrap().into_inner().unwrap();
+        let mut outcomes = Arc::try_unwrap(shared_results).unwrap().into_inner().unwrap();
+
+        // Aggregate tokens from all branches and enforce the hard budget.
+        for outcome in outcomes.values() {
+            self.tokens_used += outcome.tokens_used;
+            self.trace.extend(outcome.trace.iter().cloned());
+            if self.budget_exceeded.is_none() {
+                if let Some(err) = &outcome.budget_error {
+                    self.budget_exceeded = Some(err.clone());
+                }
+            }
+        }
+        if self.budget_exceeded.is_none() {
+            if let Some(budget) = self.current_budget {
+                if self.tokens_used > budget {
+                    self.budget_exceeded = Some(format!(
+                        "token budget exceeded (~{} of {} tokens used) across parallel branches",
+                        self.tokens_used, budget
+                    ));
+                }
+            }
+        }
 
         // Consistency scoring: mean schema_score across all parallel Uncertain results.
         // When one source is incomplete, all sources get penalized — we can't trust
         // consensus built on unreliable inputs.
-        let schema_scores: Vec<f64> = results.values()
-            .filter_map(|v| if let Value::Uncertain(u) = v { Some(u.schema_score) } else { None })
+        let schema_scores: Vec<f64> = outcomes.values()
+            .filter_map(|o| if let Value::Uncertain(u) = &o.value { Some(u.schema_score) } else { None })
             .collect();
 
         let consistency_score = if schema_scores.len() > 1 {
@@ -342,16 +433,16 @@ impl Runtime {
             println!("  {}",
                 format!("⟳ parallel consistency: {:.0}% — source quality diverged, propagating penalty",
                     consistency_score * 100.0).yellow());
-            for val in results.values_mut() {
-                if let Value::Uncertain(u) = val {
+            for outcome in outcomes.values_mut() {
+                if let Value::Uncertain(u) = &mut outcome.value {
                     u.confidence = ((u.confidence * consistency_score) * 1000.0).round() / 1000.0;
                 }
             }
         }
 
         let parallel_trace: Vec<serde_json::Value> = substeps.iter()
-            .filter_map(|s| if let Step::Assign { name, .. } = s { results.get(name) } else { None })
-            .filter_map(|v| if let Value::Uncertain(u) = v {
+            .filter_map(|s| if let Step::Assign { name, .. } = s { outcomes.get(name) } else { None })
+            .filter_map(|o| if let Value::Uncertain(u) = &o.value {
                 Some(serde_json::json!({
                     "confidence": u.confidence,
                     "schema_score": u.schema_score,
@@ -367,10 +458,10 @@ impl Runtime {
         let mut last = Value::Null;
         for substep in substeps {
             if let Step::Assign { name, .. } = substep {
-                if let Some(val) = results.get(name) {
-                    self.print_step(name, val, 4);
-                    env.insert(name.clone(), val.clone());
-                    last = val.clone();
+                if let Some(outcome) = outcomes.get(name) {
+                    self.print_step(name, &outcome.value, 4);
+                    env.insert(name.clone(), outcome.value.clone());
+                    last = outcome.value.clone();
                 }
             }
         }
@@ -387,6 +478,10 @@ impl Runtime {
         for substep in substeps {
             if let Step::Assign { name, expr, .. } = substep {
                 let value = self.eval_expr(expr, env, args);
+                if self.budget_exceeded.is_some() {
+                    failed = true;
+                    break;
+                }
                 match &value {
                     Value::Null => {
                         println!("    {}", format!("✗ transaction failed at '{name}' — rolling back").red());
@@ -531,10 +626,27 @@ impl Runtime {
             .unwrap_or_default();
 
         let saved_tools = self.allowed_tools.clone();
+        let saved_budget = self.current_budget;
+        if let Some(callee_budget) = intent.budget_tokens {
+            let callee_limit = self.tokens_used.saturating_add(callee_budget);
+            self.current_budget = Some(match saved_budget {
+                Some(parent_limit) => parent_limit.min(callee_limit),
+                None => callee_limit,
+            });
+        }
 
-        match self.execute_intent(&intent, call_args, &mut sub_env) {
+        let outcome = self.execute_intent(
+            &intent,
+            &agent.capabilities,
+            call_args,
+            &mut sub_env,
+            Some(&saved_tools),
+        );
+        self.allowed_tools = saved_tools;
+        self.current_budget = saved_budget;
+
+        match outcome {
             Ok(result) => {
-                self.allowed_tools = saved_tools;
                 let working_names: Vec<String> = agent.memories.iter()
                     .filter(|m| m.scope == "working")
                     .map(|m| m.name.clone())
@@ -549,16 +661,17 @@ impl Runtime {
                 result
             }
             Err(e) => {
-                self.allowed_tools = saved_tools;
-                eprintln!("  {} {e}", "⚠ agent call failed:".red());
+                if self.budget_exceeded.is_none() {
+                    eprintln!("  {} {e}", "⚠ agent call failed:".red());
+                }
                 Value::Null
             }
         }
     }
 
     fn eval_call(&mut self, func: &str, args: &[Value]) -> Value {
-        if !self.allowed_tools.is_empty() && !self.allowed_tools.contains(func) {
-            eprintln!("  {} '{}' blocked — not declared in intent's 'using' list",
+        if !self.allowed_tools.contains(func) {
+            eprintln!("  {} '{}' blocked — not in the active capability set",
                 "✗ capability:".red().bold(), func);
             self.trace.push(serde_json::json!({ "capability_violation": func }));
             return Value::Uncertain(Box::new(UncertainValue {
@@ -567,6 +680,21 @@ impl Runtime {
                 type_name: "blocked".into(),
                 schema_score: 0.0,
             }));
+        }
+
+        if let Some(budget) = self.current_budget {
+            if self.tokens_used >= budget {
+                self.budget_exceeded = Some(format!(
+                    "token budget exceeded ({} of {} tokens used) before calling '{func}'",
+                    self.tokens_used, budget
+                ));
+                return Value::Uncertain(Box::new(UncertainValue {
+                    value: Value::Null,
+                    confidence: 0.0,
+                    type_name: "budget".into(),
+                    schema_score: 0.0,
+                }));
+            }
         }
 
         let raw: Vec<String> = args.iter().map(|a| match a {
@@ -598,7 +726,16 @@ impl Runtime {
 
         if let Some(budget) = self.current_budget {
             if self.tokens_used > budget {
-                println!("  {}", format!("⚠ token budget ({budget}) exceeded at ~{} tokens", self.tokens_used).red());
+                self.budget_exceeded = Some(format!(
+                    "token budget exceeded (~{} of {} tokens used) while calling '{func}'",
+                    self.tokens_used, budget
+                ));
+                return Value::Uncertain(Box::new(UncertainValue {
+                    value: Value::Null,
+                    confidence: 0.0,
+                    type_name: "budget".into(),
+                    schema_score: 0.0,
+                }));
             }
         }
 

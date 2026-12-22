@@ -15,11 +15,11 @@ agent Researcher capabilities[search, read_url, summarize] {
   }
 }
 
-agent Writer capabilities[write_file] {
+agent Writer capabilities[search, read_url, summarize, write_file] {
 
   intent "write report {topic}" {
-    using write_file
-    budget tokens = 2000
+    using search, read_url, summarize, write_file
+    budget tokens = 12000
 
     research = Researcher."research {topic}"(topic)
     saved = write_file("output/report.txt", research.summary)

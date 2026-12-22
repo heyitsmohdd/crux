@@ -243,8 +243,9 @@ impl Parser {
     }
 
     fn parse_return(&mut self) -> Result<Step, ParseError> {
+        let line = self.peek(0).line;
         self.expect(TT::Return, "")?;
-        Ok(Step::Return(self.parse_expr()?))
+        Ok(Step::Return(self.parse_expr()?, line))
     }
 
     fn parse_assign_step(&mut self) -> Result<Step, ParseError> {

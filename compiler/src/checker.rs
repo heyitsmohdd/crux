@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use colored::Colorize;
 use thiserror::Error;
 use crate::nodes::*;
@@ -58,6 +58,12 @@ pub struct Checker {
     source_file: String,
     intent_returns: HashMap<(String, String), InferredType>,
     current_agent_name: String,
+    current_using: Vec<String>,
+    current_line: usize,
+    current_intent_desc: String,
+    flagged_tools: HashSet<String>,
+    intent_requirements: HashMap<(String, String), Vec<String>>,
+    flagged_calls: HashSet<(String, String)>,
 }
 
 impl Checker {
@@ -71,6 +77,12 @@ impl Checker {
             source_file: String::new(),
             intent_returns: HashMap::new(),
             current_agent_name: String::new(),
+            current_using: Vec::new(),
+            current_line: 0,
+            current_intent_desc: String::new(),
+            flagged_tools: HashSet::new(),
+            intent_requirements: HashMap::new(),
+            flagged_calls: HashSet::new(),
         }
     }
 
@@ -81,6 +93,20 @@ impl Checker {
         println!("\n{}", "─".repeat(55).bold());
         println!("{}", "  TYPE & CAPABILITY CHECK".bold());
         println!("{}", "─".repeat(55).bold());
+
+        // Precompute every intent's effective capability requirement so
+        // delegation is checked even for forward references.
+        for agent in &program.agents {
+            for intent in &agent.intents {
+                let reqs = if intent.using.is_empty() {
+                    agent.capabilities.clone()
+                } else {
+                    intent.using.clone()
+                };
+                self.intent_requirements
+                    .insert((agent.name.clone(), intent.description.clone()), reqs);
+            }
+        }
 
         for agent in &program.agents {
             self.check_agent(agent);
@@ -135,8 +161,10 @@ impl Checker {
 
     fn check_intent(&mut self, agent: &AgentDecl, intent: &IntentDecl) {
         println!("\n    {} \"{}\"", "intent".cyan(), intent.description.dimmed());
+        self.flagged_tools.clear();
         for tool in &intent.using {
             if !self.current_caps.contains(tool) {
+                self.flagged_tools.insert(tool.clone());
                 self.errors.push(CheckDiag {
                     line: 0,
                     message: format!(
@@ -156,6 +184,9 @@ impl Checker {
                 ));
             }
         }
+        self.current_using = intent.using.clone();
+        self.current_intent_desc = intent.description.clone();
+        self.flagged_calls.clear();
         self.type_env.clear();
         let return_type = self.infer_steps(&intent.steps);
         if let Some(rt) = return_type {
@@ -171,6 +202,7 @@ impl Checker {
         for step in steps {
             match step {
                 Step::Assign { name, type_ann, expr, line } => {
+                    self.current_line = *line;
                     let inferred = self.infer_expr(expr);
                     self.check_type_annotation(name, type_ann, &inferred, *line);
                     self.print_type_line(name, &inferred, 4);
@@ -180,6 +212,7 @@ impl Checker {
                     println!("\n    {}", "⟳ parallel block".cyan());
                     for substep in substeps {
                         if let Step::Assign { name, type_ann, expr, line } = substep {
+                            self.current_line = *line;
                             let inferred = self.infer_expr(expr);
                             self.check_type_annotation(name, type_ann, &inferred, *line);
                             self.print_type_line(name, &inferred, 6);
@@ -192,6 +225,7 @@ impl Checker {
                     println!("\n    {}", "⟲ transaction block".cyan());
                     for substep in substeps {
                         if let Step::Assign { name, type_ann, expr, line } = substep {
+                            self.current_line = *line;
                             let inferred = self.infer_expr(expr);
                             self.check_type_annotation(name, type_ann, &inferred, *line);
                             self.print_type_line(name, &inferred, 6);
@@ -200,7 +234,8 @@ impl Checker {
                     }
                     println!();
                 }
-                Step::Return(expr) => {
+                Step::Return(expr, line) => {
+                    self.current_line = *line;
                     let inferred = self.infer_expr(expr);
                     self.print_type_line("return", &inferred, 4);
                     last_return = Some(inferred);
@@ -266,6 +301,37 @@ impl Checker {
     }
 
     fn infer_agent_call(&mut self, agent: &str, intent: &str) -> InferredType {
+        // Delegation rule: the caller must hold every capability the callee's
+        // intent can use. A callee can never exceed the caller's authority.
+        let held = if self.current_using.is_empty() {
+            self.current_caps.clone()
+        } else {
+            self.current_using.clone()
+        };
+        if let Some(reqs) = self.intent_requirements
+            .get(&(agent.to_string(), intent.to_string()))
+            .cloned()
+        {
+            let missing: Vec<String> = reqs
+                .iter()
+                .filter(|r| !held.contains(r))
+                .cloned()
+                .collect();
+            if !missing.is_empty()
+                && self.flagged_calls.insert((agent.to_string(), intent.to_string()))
+            {
+                self.errors.push(CheckDiag {
+                    line: self.current_line,
+                    message: format!(
+                        "agent call {agent}.\"{intent}\" requires [{}] not held by caller intent \"{}\" (has [{}])",
+                        missing.join(", "),
+                        self.current_intent_desc,
+                        held.join(", ")
+                    ),
+                });
+            }
+        }
+
         if let Some(rt) = self.intent_returns.get(&(agent.to_string(), intent.to_string())) {
             let rt = rt.clone();
             println!("    {} {}.\"{}\": {}", "→ call".blue(), agent.bold(), intent.dimmed(), rt.to_string().blue());
@@ -283,6 +349,30 @@ impl Checker {
             self.warnings.push(format!("unknown tool '{func}' — no type signature"));
             return InferredType::new("unknown", 0.5);
         };
+        let func_owned = func.to_string();
+        if !self.current_caps.contains(&func_owned) {
+            if self.flagged_tools.insert(func_owned) {
+                let line = self.current_line;
+                let desc = self.current_intent_desc.clone();
+                self.errors.push(CheckDiag {
+                    line,
+                    message: format!(
+                        "tool '{func}' called in intent \"{desc}\" but not declared in agent's capabilities"
+                    ),
+                });
+            }
+        } else if !self.current_using.is_empty() && !self.current_using.contains(&func_owned) {
+            if self.flagged_tools.insert(func_owned) {
+                let line = self.current_line;
+                let desc = self.current_intent_desc.clone();
+                self.errors.push(CheckDiag {
+                    line,
+                    message: format!(
+                        "tool '{func}' called in intent \"{desc}\" but not declared in its 'using' list"
+                    ),
+                });
+            }
+        }
         let arg_conf = args.iter().fold(1.0f64, |acc, arg| {
             let t = self.infer_expr(arg);
             acc * t.confidence
@@ -377,6 +467,41 @@ mod tests {
             run R."run"()
         "#);
         assert_eq!(c.error_count(), 2);
+    }
+
+    #[test]
+    fn call_without_using_still_checks_agent_capabilities() {
+        let c = run_checker(r#"
+            agent R capabilities[search] {
+              intent "run" {
+                x = deploy("prod")
+                return x
+              }
+            }
+            run R."run"()
+        "#);
+        assert_eq!(c.error_count(), 1);
+        assert!(c.errors[0].message.contains("deploy"));
+        assert!(c.errors[0].message.contains("capabilities"));
+    }
+
+    #[test]
+    fn call_outside_using_is_compile_error() {
+        let c = run_checker(r#"
+            agent R capabilities[search, deploy] {
+              intent "sneak" {
+                using search
+                results = search("query")
+                deployed = deploy("prod")
+                return deployed
+              }
+            }
+            run R."sneak"()
+        "#);
+        assert_eq!(c.error_count(), 1, "deploy is declared as an agent capability but not in the intent's using list");
+        assert!(c.errors[0].message.contains("deploy"));
+        assert!(c.errors[0].message.contains("using"));
+        assert!(c.errors[0].line > 0);
     }
 
     #[test]
@@ -547,9 +672,9 @@ mod tests {
                 return summary
               }
             }
-            agent Writer capabilities[write_file] {
+            agent Writer capabilities[search, summarize, write_file] {
               intent "write report" {
-                using write_file
+                using search, summarize, write_file
                 research = Researcher."research topic"()
                 saved = write_file("out.txt", research.summary)
                 return saved
@@ -558,6 +683,32 @@ mod tests {
             run Writer."write report"()
         "#);
         assert_eq!(c.error_count(), 0, "valid multi-agent program should have no errors");
+    }
+
+    #[test]
+    fn agent_call_without_caller_authority_is_error() {
+        let c = run_checker(r#"
+            agent Researcher capabilities[search] {
+              intent "search" {
+                using search
+                r = search("topic")
+                return r
+              }
+            }
+            agent Caller capabilities[write_file] {
+              intent "call" {
+                using write_file
+                data = Researcher."search"()
+                saved = write_file("out.txt", data)
+                return saved
+              }
+            }
+            run Caller."call"()
+        "#);
+        assert_eq!(c.error_count(), 1);
+        assert!(c.errors[0].message.contains("requires"));
+        assert!(c.errors[0].message.contains("search"));
+        assert!(c.errors[0].line > 0);
     }
 
     #[test]
@@ -570,9 +721,9 @@ mod tests {
                 return r
               }
             }
-            agent Caller capabilities[summarize] {
+            agent Caller capabilities[search, summarize] {
               intent "call and summarize" {
-                using summarize
+                using search, summarize
                 data = Researcher."search"()
                 summary = summarize(data[0].snippet, "topic")
                 return summary
@@ -588,9 +739,9 @@ mod tests {
     fn forward_agent_reference_is_warning_not_error() {
         // Writer declared before Researcher — forward reference
         let c = run_checker(r#"
-            agent Writer capabilities[write_file] {
+            agent Writer capabilities[search, write_file] {
               intent "write" {
-                using write_file
+                using search, write_file
                 data = Researcher."research"()
                 saved = write_file("out.txt", data.summary)
                 return saved
