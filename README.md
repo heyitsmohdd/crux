@@ -166,4 +166,10 @@ web/                website and docs site
 
 ---
 
+## License
+
+MIT. See [`LICENSE`](LICENSE).
+
+---
+
 *Early development. Semantics are subject to change.*

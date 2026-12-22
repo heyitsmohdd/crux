@@ -3,6 +3,7 @@
   "displayName": "Crux",
   "description": "Syntax highlighting for .cx files (Crux agent language)",
   "version": "0.1.0",
+  "license": "MIT",
   "publisher": "heyitsmohdd",
   "engines": { "vscode": "^1.74.0" },
   "categories": ["Programming Languages"],
