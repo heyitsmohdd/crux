@@ -1,0 +1,63 @@
+// support_triage.cx — route a support ticket and file an escalation
+//
+// SupportAgent has two intents with different capability needs: triage
+// (classify/extract/summarize) and recall (reads working memory from the
+// previous run). EscalationAgent then calls SupportAgent and writes an
+// escalation note.
+//
+// Run: crux --mock examples/real/support_triage.cx
+//
+// Demonstrates: multiple intents per agent, per-intent capability lists,
+// working memory across runs, cross-agent calls, and confidence propagation.
+
+agent SupportAgent capabilities[classify, extract, summarize] {
+
+  memory working lastLabel: Label
+  memory working lastFacts: str[]
+
+  intent "triage ticket {ticket}" {
+    using classify, extract, summarize
+    budget tokens = 3000
+
+    // Classify, extract facts, and summarize the same ticket in parallel.
+    parallel {
+      label: Uncertain<Label> = classify(ticket)
+      facts: Uncertain<str[]> = extract(ticket)
+      summary: Uncertain<Summary> = summarize(ticket)
+    }
+
+    // These names are declared as working memory, so they survive the run.
+    lastLabel = label
+    lastFacts = facts
+
+    return summary
+  }
+
+  intent "recall triage" {
+    using classify
+    budget tokens = 200
+
+    // Restored from working memory by the runtime before this intent runs.
+    prior: Uncertain<Label> = lastLabel
+    return prior
+  }
+}
+
+agent EscalationAgent capabilities[classify, extract, summarize, write_file] {
+
+  intent "file escalation {ticket}" {
+    using classify, extract, summarize, write_file
+    budget tokens = 10000
+
+    // Reuse the triage result rather than classifying the ticket twice.
+    context = SupportAgent."triage ticket {ticket}"(ticket)
+    notes: Uncertain<Summary> = summarize(context.summary, ticket)
+    saved: Uncertain<bool> = write_file("support/escalations.txt", notes.summary)
+
+    return saved
+  }
+}
+
+run SupportAgent."triage ticket {ticket}"("Charged twice for the same invoice and cannot download receipts")
+run SupportAgent."recall triage"()
+run EscalationAgent."file escalation {ticket}"("Charged twice for the same invoice and cannot download receipts")

@@ -1,0 +1,42 @@
+// code_review.cx — a review gate for a pull request
+//
+// The Reviewer searches for context, reads the diff and test output in
+// parallel, classifies risk, summarizes the review, and then publishes the
+// report plus the risk label in a transaction.
+//
+// Run: crux --mock examples/real/code_review.cx
+//
+// Demonstrates: search/read_url/classify/summarize signatures, parallel
+// fetches, confidence propagation, and transaction-protected side effects.
+
+agent Reviewer capabilities[search, read_url, classify, summarize, write_file, http_post] {
+
+  intent "review pull request {pr}" {
+    using search, read_url, classify, summarize, write_file, http_post
+    budget tokens = 10000
+
+    // Locate the PR context first; later calls consume its confidence.
+    results: Uncertain<Result[]> = search(pr)
+
+    // Read the diff and the test report concurrently.
+    parallel {
+      diff: Uncertain<Page> = read_url(results[0].url)
+      tests: Uncertain<Page> = read_url(results[1].url)
+    }
+
+    // Risk classification is a low-confidence tool (p=0.78 at the checker).
+    risk: Uncertain<Label> = classify(diff.content)
+    review: Uncertain<Summary> = summarize(diff, pr)
+
+    // Publish atomically: report, risk label, and CI notification.
+    transaction {
+      report: Uncertain<bool> = write_file("reviews/pr-42.md", review)
+      label: Uncertain<bool> = write_file("reviews/pr-42.label", risk)
+      notified: Uncertain<Response> = http_post("https://ci.example.com/hooks/review", review.summary)
+    }
+
+    return report
+  }
+}
+
+run Reviewer."review pull request {pr}"("PR 42: refactor the OAuth callback")

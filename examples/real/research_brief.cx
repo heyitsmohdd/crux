@@ -1,0 +1,54 @@
+// research_brief.cx — multi-agent research brief
+//
+// A Researcher gathers sources and drafts a brief; an Editor turns the
+// research result into a published brief and writes it inside a transaction.
+//
+// Run: crux --mock examples/real/research_brief.cx
+//
+// Demonstrates: capability declarations, pre-execution type checking,
+// parallel URL fetches, confidence propagation, auto-retry with a
+// termination bound, cross-agent calls, and transaction commit.
+
+agent Researcher capabilities[search, read_url, summarize] {
+
+  intent "gather brief {topic}" {
+    using search, read_url, summarize
+    budget tokens = 10000
+    terminate when confidence(brief) > 0.8 or attempts > 3
+
+    // Search returns Uncertain<Result[]>; the checker assigns p=0.92.
+    results: Uncertain<Result[]> = search(topic)
+
+    // Fetch the top two sources concurrently on real threads.
+    parallel {
+      page1: Uncertain<Page> = read_url(results[0].url)
+      page2: Uncertain<Page> = read_url(results[1].url)
+    }
+
+    // Confidence compounds: search -> read_url -> summarize.
+    brief: Uncertain<Summary> = summarize(page1, topic)
+    return brief
+  }
+}
+
+agent Editor capabilities[search, read_url, summarize, write_file] {
+
+  intent "publish brief {topic}" {
+    using search, read_url, summarize, write_file
+    budget tokens = 16000
+
+    // The callee's declared return type (Summary) flows into this agent.
+    research = Researcher."gather brief {topic}"(topic)
+    headline: Uncertain<Summary> = summarize(research.summary, topic)
+
+    // Both writes succeed together, or env is restored to its snapshot.
+    transaction {
+      draft: Uncertain<bool> = write_file("briefs/draft.txt", headline)
+      published: Uncertain<bool> = write_file("briefs/published.txt", headline)
+    }
+
+    return published
+  }
+}
+
+run Editor."publish brief {topic}"("small language models for code review")
