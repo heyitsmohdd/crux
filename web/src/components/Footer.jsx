@@ -33,35 +33,20 @@ function ComingSoonLink({ label }) {
 }
 
 export default function Footer() {
-  const [email, setEmail] = useState('')
-  const [submitted, setSubmitted] = useState(false)
-
-  function handleSubscribe(e) {
-    e.preventDefault()
-    if (!email) return
-    setSubmitted(true)
-  }
-
   return (
     <footer className={styles.footer}>
       <div className={styles.waitlist}>
         <div className={styles.waitlistInner}>
-          <p className={styles.waitlistHeading}>Be the first to know when we release new features.</p>
-          <p className={styles.waitlistSub}>Join the waitlist for early access.</p>
-          {submitted ? (
-            <p className={styles.waitlistDone}>✓ You're on the list.</p>
-          ) : (
-            <form className={styles.form} onSubmit={handleSubscribe}>
-              <input
-                className={styles.input}
-                type="email"
-                placeholder="Email address"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <button className={styles.subscribeBtn} type="submit">Subscribe</button>
-            </form>
-          )}
+          <p className={styles.waitlistHeading}>Crux is in early development.</p>
+          <p className={styles.waitlistSub}>Follow progress and source on GitHub.</p>
+          <a
+            className={styles.subscribeBtn}
+            href="https://github.com/heyitsmohdd/crux"
+            target="_blank"
+            rel="noreferrer"
+          >
+            View on GitHub
+          </a>
         </div>
       </div>
 

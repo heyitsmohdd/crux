@@ -88,22 +88,17 @@ Runtime →  executes`,
 
   install: {
     title: 'Install',
-    subtitle: 'Get the crux binary on your machine.',
-    anchors: ['cargo', 'From source', 'Verify'],
+    subtitle: 'Build the crux binary from source.',
+    anchors: ['Status', 'From source', 'Verify'],
     body: [
       {
         type: 'h2',
-        text: 'cargo',
-        anchor: 'cargo',
+        text: 'Status',
+        anchor: 'Status',
       },
       {
         type: 'p',
-        text: 'Install from crates.io with cargo:',
-      },
-      {
-        type: 'code',
-        lang: 'bash',
-        text: 'cargo install crux-lang',
+        text: 'Crux is not published on crates.io and has no verified public release yet. Build it from source with Rust.',
       },
       {
         type: 'h2',
@@ -126,7 +121,7 @@ cargo build --release
       {
         type: 'code',
         lang: 'bash',
-        text: 'crux --version\n# crux v0.3',
+        text: 'crux --version\n# crux 0.3.0',
       },
     ],
   },
@@ -316,7 +311,7 @@ ANTHROPIC_API_KEY=sk-... crux hello.cx`,
       },
       {
         type: 'p',
-        text: 'Sets a token budget. The runtime tracks token usage and warns (or halts in strict mode) if the budget is exceeded mid-intent.',
+        text: 'Sets a token budget. The runtime tracks cumulative token usage and stops the intent with an error if the budget is exceeded.',
       },
       {
         type: 'code',
@@ -477,7 +472,13 @@ result: Uncertain<Page> = summarize(page, topic)
       {
         type: 'code',
         lang: 'bash',
-        text: 'crux <file.cx>',
+        text: `crux [--mock] <file.cx>
+crux check [--strict] <file.cx>
+crux test <file.cx>`,
+      },
+      {
+        type: 'p',
+        text: 'Files without a pragma use the v0.3 surface. Files that start with `crux 1;` opt into the in-progress v1 checker. `crux test` currently supports v1 sources and checks test provider coverage.',
       },
       {
         type: 'h2',
@@ -487,7 +488,10 @@ result: Uncertain<Page> = summarize(page, topic)
       {
         type: 'code',
         lang: 'text',
-        text: `--mock    Force mock backend (no API key needed)`,
+        text: `--mock      Force mock backend (no API key needed)
+--strict    Treat v1 unchecked-belief warnings as errors
+--version   Print compiler version
+--help      Print usage`,
       },
       {
         type: 'h2',
@@ -613,7 +617,7 @@ run DeployAgent."write and deploy config"()`,
       },
       {
         type: 'p',
-        text: 'Syntax is parsed and accepted. Runtime semantics not yet implemented — planned for v0.4. Goal: file-backed persistence across runs.',
+        text: 'Syntax is parsed and accepted. Runtime persistence is not implemented yet — the planned v1 memory design is described in docs/spec/v1.md. Goal: file-backed persistence across runs.',
       },
       {
         type: 'code',
@@ -627,7 +631,7 @@ run DeployAgent."write and deploy config"()`,
       },
       {
         type: 'p',
-        text: 'Syntax is parsed and accepted. Runtime semantics not yet implemented — planned for v0.4. Goal: append-only log of past results per agent.',
+        text: 'Syntax is parsed and accepted. Runtime persistence is not implemented yet — the planned v1 memory design is described in docs/spec/v1.md. Goal: append-only log of past results per agent.',
       },
       {
         type: 'code',
@@ -659,7 +663,7 @@ run DeployAgent."write and deploy config"()`,
       },
       {
         type: 'p',
-        text: 'The runtime tracks cumulative token usage per intent. When the Anthropic backend is active, token counts come from the API response. With the mock backend, counts are estimated. Exceeding the budget prints a warning — hard halt on budget breach is planned for v0.4.',
+        text: 'The runtime tracks cumulative token usage per intent. When the Anthropic backend is active, token counts come from the API response. With the mock backend, counts are estimated. Exceeding the budget stops the intent with an error before further tool calls are dispatched. v1 intents also validate and enforce `budget { tokens, calls, wall }` clauses.',
       },
     ],
   },

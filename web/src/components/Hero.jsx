@@ -7,7 +7,7 @@ export default function Hero() {
       <div className={styles.inner}>
         <div className={styles.badge}>
           <span className={styles.badgeLabel}>v0.3</span>
-          Rust compiler shipped. Python interpreter stable.
+          Rust compiler. v1 rewrite in progress.
         </div>
 
         <h1 className={styles.headline}>
