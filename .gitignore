@@ -1,6 +1,7 @@
 .DS_Store
 compiler/target/
 .crux/
+crux-trace.json
 crux-trace.jsonl
 .env
 .env.*
