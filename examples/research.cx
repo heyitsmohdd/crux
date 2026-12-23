@@ -19,7 +19,7 @@ agent Researcher capabilities[search, read_url, summarize] {
       page2: Uncertain<Page> = read_url(results[1].url)
     }
 
-    summary: Uncertain<Summary> = summarize(page1, topic)
+    summary: Uncertain<Summary> = summarize(page1.content, topic)
 
     return summary
   }

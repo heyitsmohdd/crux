@@ -22,8 +22,9 @@ Crux makes those boundaries explicit and checks them before execution.
 
 The original Rust compiler checks agents with flat capabilities, typed
 `Uncertain<T>` values, delegated authority, budgets, `parallel`, `transaction`,
-and `terminate`/retry clauses. It can run against a mock backend or an
-Anthropic-backed backend.
+and `terminate`/retry clauses. It can run against a mock backend or a real
+Anthropic-backed backend (set `ANTHROPIC_API_KEY`; set `BRAVE_SEARCH_API_KEY`
+for Brave web search and optionally `DEPLOY_WEBHOOK_URL` for deploy calls).
 
 ```crux
 agent Researcher capabilities[search, read_url, summarize] {
