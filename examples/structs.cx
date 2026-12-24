@@ -1,0 +1,28 @@
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn manhattan(a: Point, b: Point) -> Int {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    if dx < 0 {
+        return -dx + abs_manual(dy);
+    }
+    dx + abs_manual(dy)
+}
+
+fn abs_manual(n: Int) -> Int {
+    if n < 0 {
+        return -n;
+    }
+    return n;
+}
+
+fn main() {
+    let a = Point { x: 1, y: 4 };
+    let b = Point { x: 5, y: 1 };
+    println(manhattan(a, b));
+    let p = Point { x: 10, y: 2 };
+    println(p.x, p.y);
+}

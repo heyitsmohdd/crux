@@ -1,7 +1,7 @@
 {
   "name": "crux-language",
   "displayName": "Crux",
-  "description": "Syntax highlighting for .cx files (Crux agent language)",
+  "description": "Syntax highlighting for .cx files (Crux language)",
   "version": "0.1.0",
   "license": "MIT",
   "publisher": "heyitsmohdd",

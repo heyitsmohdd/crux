@@ -1,0 +1,26 @@
+fn sum(xs: List<Int>) -> Int {
+    let mut total = 0;
+    for x in xs {
+        total = total + x;
+    }
+    total
+}
+
+fn indexed(xs: List<Int>) {
+    for i, x in xs {
+        println(i, x);
+    }
+}
+
+fn main() {
+    let nums = [10, 20, 30, 40];
+    println("sum", sum(nums), "len", len(nums));
+    indexed(nums);
+    let mut i = 0;
+    while i < len(nums) {
+        if i == 2 {
+            println("middle", nums[i]);
+        }
+        i = i + 1;
+    }
+}

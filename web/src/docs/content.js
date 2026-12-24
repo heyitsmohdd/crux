@@ -10,32 +10,18 @@ export const DOC_SECTIONS = [
   {
     group: 'Language',
     items: [
-      { slug: 'agents',     label: 'Agents' },
-      { slug: 'intents',    label: 'Intents' },
-      { slug: 'types',      label: 'Types' },
-      { slug: 'memory',     label: 'Memory' },
+      { slug: 'types',     label: 'Types' },
+      { slug: 'functions', label: 'Functions & Control Flow' },
+      { slug: 'data',      label: 'Structs, Enums & Match' },
+      { slug: 'tests',     label: 'Tests' },
     ],
   },
   {
-    group: 'v1 (in progress)',
+    group: 'Reference',
     items: [
-      { slug: 'v1', label: 'v1 Overview' },
-    ],
-  },
-  {
-    group: 'Runtime',
-    items: [
-      { slug: 'parallel',     label: 'parallel {}' },
-      { slug: 'transaction',  label: 'transaction {}' },
-      { slug: 'budget',       label: 'Budget' },
-      { slug: 'confidence',   label: 'Confidence' },
-    ],
-  },
-  {
-    group: 'CLI',
-    items: [
-      { slug: 'cli',      label: 'Commands' },
+      { slug: 'cli',      label: 'CLI' },
       { slug: 'examples', label: 'Examples' },
+      { slug: 'roadmap',  label: 'Status & Roadmap' },
     ],
   },
 ]
@@ -43,83 +29,42 @@ export const DOC_SECTIONS = [
 export const DOC_PAGES = {
   intro: {
     title: 'Intro',
-    subtitle: 'What Crux is and why it exists.',
-    anchors: ['Overview', 'What it is not', 'Architecture'],
+    subtitle: 'What Crux is and where it is going.',
+    anchors: ['Overview', 'Design', 'Status'],
     body: [
+      { type: 'h2', text: 'Overview', anchor: 'Overview' },
       {
-        type: 'h2',
-        text: 'Overview',
-        anchor: 'Overview',
+        type: 'p',
+        text: 'Crux is a fast, batteries-included programming language with a Go-simple feel. Source files use the .cx extension, and the compiler lowers Crux to Go so programs get memory safety, garbage collection, cross-compilation, and native binaries from the Go toolchain.',
       },
       {
         type: 'p',
-        text: 'Crux is a programming language for AI agents. It gives you compile-time capability checking and probabilistic types — so bad agents are caught before they run, not after they fail in production.',
+        text: 'Crux keeps the surface small while adding the features Go developers miss most: enum sum types with payloads, exhaustive match, immutable-by-default locals, and expression-oriented control flow.',
       },
+      { type: 'h2', text: 'Design', anchor: 'Design' },
       {
         type: 'p',
-        text: 'Every agent declares its capabilities upfront. The checker validates every tool call against those declarations before execution starts. If an agent tries to use a tool it was not declared with, crux refuses to run it.',
+        text: 'Crux is not a framework or an agent SDK. Agent-specific features such as Belief<T>, budgets, replay, and authority keywords are deliberately not part of the language. The goal is a general-purpose language for CLIs, services, and tools that is easy to learn and quick to ship.',
       },
+      { type: 'h2', text: 'Status', anchor: 'Status' },
       {
         type: 'p',
-        text: 'There are two surfaces right now. Files without a pragma use the v0.3 language documented here. Files that start with `crux 1;` opt into the in-progress v1 rewrite, which adds typed `needs` effects, refinements, Belief<T>, and compile-time provider-substituted tests. See the v1 Overview page for the implemented slice and the remaining work.',
-      },
-      {
-        type: 'h2',
-        text: 'What it is not',
-        anchor: 'What it is not',
-      },
-      {
-        type: 'p',
-        text: 'Crux is not a framework, SDK, or library. You do not import it into Python or TypeScript. It is a standalone language with its own syntax, compiler, and runtime. Programs are written in .cx files and run with the crux binary.',
-      },
-      {
-        type: 'h2',
-        text: 'Architecture',
-        anchor: 'Architecture',
-      },
-      {
-        type: 'p',
-        text: 'Pipeline: .cx source → Lexer → tokens → Parser → AST → Checker → Runtime. The checker is a separate pass that runs before the runtime. A program that fails the checker never reaches execution.',
-      },
-      {
-        type: 'code',
-        lang: 'text',
-        text: `.cx file
-   │
-   ▼
- Lexer  →  tokens
-   │
-   ▼
-Parser  →  AST
-   │
-   ▼
-Checker →  type + capability/effect errors  (stops here if any)
-   │
-   ▼
-Runtime →  executes`,
+        text: 'This is an early 0.1 vertical slice: single-file programs, core types, structs, enums, match, lists, loops, functions, inline tests, and a check/run/build/test CLI. Imports, Option/Result, maps, closures, a formatter, an LSP, and standard libraries for HTTP/JSON/SQLite are planned. See the Status & Roadmap page for the honest current boundary.',
       },
     ],
   },
 
   install: {
     title: 'Install',
-    subtitle: 'Build the crux binary from source.',
-    anchors: ['Status', 'From source', 'Verify'],
+    subtitle: 'Build the compiler from source.',
+    anchors: ['Requirements', 'From source', 'Verify'],
     body: [
-      {
-        type: 'h2',
-        text: 'Status',
-        anchor: 'Status',
-      },
+      { type: 'h2', text: 'Requirements', anchor: 'Requirements' },
       {
         type: 'p',
-        text: 'Crux is not published on crates.io and has no verified public release yet. Build it from source with Rust.',
+        text: 'You need a Rust toolchain to build the compiler, and Go 1.22 or newer on your PATH to run, build, or test Crux programs. The compiler crate has no external Rust dependencies.',
       },
-      {
-        type: 'h2',
-        text: 'From source',
-        anchor: 'From source',
-      },
+      { type: 'h2', text: 'From source', anchor: 'From source' },
       {
         type: 'code',
         lang: 'bash',
@@ -130,738 +75,291 @@ cargo build --release
       },
       {
         type: 'p',
-        text: 'Add `compiler/target/release` to your `PATH`, or prefix the commands below with `./target/release/` from the `compiler/` directory.',
+        text: 'Add compiler/target/release to your PATH, or prefix commands below with ./target/release/ from the compiler/ directory. Crux is not yet published on crates.io and has no prebuilt installers.',
       },
-      {
-        type: 'h2',
-        text: 'Verify',
-        anchor: 'Verify',
-      },
+      { type: 'h2', text: 'Verify', anchor: 'Verify' },
       {
         type: 'code',
         lang: 'bash',
-        text: './target/release/crux --version\n# crux 0.3.0',
+        text: './target/release/crux version\n# crux 0.1.0',
       },
     ],
   },
 
   quickstart: {
     title: 'Quick Start',
-    subtitle: 'Run your first agent in under a minute.',
-    anchors: ['Write an agent', 'Run it', 'What you see', 'Try v1'],
+    subtitle: 'Write, check, and run a Crux program.',
+    anchors: ['Write a program', 'Run it', 'Run tests'],
     body: [
-      {
-        type: 'h2',
-        text: 'Write an agent',
-        anchor: 'Write an agent',
-      },
-      {
-        type: 'p',
-        text: 'Create a file called hello.cx:',
-      },
+      { type: 'h2', text: 'Write a program', anchor: 'Write a program' },
+      { type: 'p', text: 'Create a file called hello.cx:' },
       {
         type: 'code',
         lang: 'crux',
-        text: `agent Researcher capabilities[search, summarize] {
-
-  intent "research {topic}" {
-    using search, summarize
-    budget tokens = 2000
-
-    results: Uncertain<Result[]> = search(topic)
-    summary: Uncertain<Summary> = summarize(results[0], topic)
-
-    return summary
-  }
+        text: `fn add(a: Int, b: Int) -> Int {
+    a + b
 }
 
-run Researcher."research {topic}"("quantum computing")`,
+fn main() {
+    let name = "crux";
+    println("hello,", name + "!");
+    println("2 + 3 =", add(2, 3));
+}`,
       },
+      { type: 'h2', text: 'Run it', anchor: 'Run it' },
       {
-        type: 'h2',
-        text: 'Run it',
-        anchor: 'Run it',
+        type: 'code',
+        lang: 'bash',
+        text: `crux check hello.cx
+# ok: hello.cx
+
+crux run hello.cx
+# hello, crux!
+# 2 + 3 = 5
+
+crux build hello.cx -o ./hello
+./hello`,
+      },
+      { type: 'p', text: 'check only parses and typechecks. run compiles to a temporary Go binary and executes it. build writes a native binary (default ./<stem>).' },
+      { type: 'h2', text: 'Run tests', anchor: 'Run tests' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `test "addition" {
+    assert(1 + 1 == 2);
+}`,
       },
       {
         type: 'code',
         lang: 'bash',
-        text: `# with mock backend (no API key needed)
-crux --mock hello.cx
-
-# with real Claude
-ANTHROPIC_API_KEY=sk-... crux hello.cx`,
-      },
-      {
-        type: 'h2',
-        text: 'What you see',
-        anchor: 'What you see',
-      },
-      {
-        type: 'p',
-        text: 'Representative mock output (token counts and confidences vary per run):',
-      },
-      {
-        type: 'code',
-        lang: 'text',
-        text: `  CRUX v0.3.0  —  hello.cx
-  backend: mock
-
-───────────────────────────────────────────────────────
-  TYPE & CAPABILITY CHECK
-───────────────────────────────────────────────────────
-
-  agent Researcher
-  capabilities: [search, summarize]
-
-    intent "research {topic}"
-    ✓ cap: search
-    ✓ cap: summarize
-    results         : Uncertain<Result[], p=0.92>
-    summary         : Uncertain<Summary, p=0.78>
-    return          : Uncertain<Summary, p=0.78>
-
-  ✓ Check passed
-
-───────────────────────────────────────────────────────
-  EXECUTION
-───────────────────────────────────────────────────────
-
-  Researcher.research {topic}
-
-  budget: 2000 tokens
-  → results      [p=0.90] Result[]
-  → summary      [p=0.73] Summary
-
-  RESULT
-  type       : Summary
-  confidence : 0.73
-  summary    : quantum computing is a rapidly evolving field. Key findings indicate promising d...
-  topic      : quantum computing
-  word_count : 150
-
-  ⚠ HUMAN REVIEW REQUIRED
-  Confidence 0.73 < threshold 0.80
-  Agent flagged this result for human verification.
-
-  tokens used: ~558
-  trace → crux-trace.json`,
-      },
-      {
-        type: 'p',
-        text: 'When confidence is at least 0.80 the runtime prints "✓ Confidence threshold met" instead of the human-review warning.',
-      },
-      {
-        type: 'h2',
-        text: 'Try v1',
-        anchor: 'Try v1',
-      },
-      {
-        type: 'p',
-        text: 'The v1 rewrite opts in with a pragma. Create hello_v1.cx:',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-tool echo(message: Str) -> Str
-  from host "echo"
-  needs { llm }
-  quality 0.92
-  readonly;
-
-agent Researcher {
-  needs { llm }
-
-  intent research(topic: Str) -> Belief<Str>
-    needs { llm }
-  {
-    let result = echo(topic)?;
-    return result;
-  }
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'code',
-        lang: 'bash',
-        text: `crux check hello_v1.cx
-crux run --mock hello_v1.cx`,
-      },
-      {
-        type: 'p',
-        text: 'v1 is still in progress. The v1 Overview page lists what the current checker and mock runtime support and what is still planned.',
-      },
-    ],
-  },
-
-  v1: {
-    title: 'v1 Overview',
-    subtitle: 'The v1 rewrite, currently in progress.',
-    anchors: ['Status', 'Effects', 'Belief and refinements', 'Provider tests', 'Budgets', 'Diagnostics', 'Not implemented'],
-    body: [
-      {
-        type: 'p',
-        text: 'v1 files opt in with a `crux 1;` pragma as the first non-comment line. Files without the pragma keep using the v0.3 checker, so both surfaces can coexist while the rewrite lands.',
-      },
-      {
-        type: 'h2',
-        text: 'Status',
-        anchor: 'Status',
-      },
-      {
-        type: 'p',
-        text: 'The current v1 slice implements typed effects, P0 bounds and refinement checks, Belief<T> typing, compile-time test provider coverage, budget validation, coded diagnostics, and a mock runtime for the acceptance examples. It is not a complete implementation of docs/spec/v1.md yet.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-tool echo(message: Str) -> Str
-  from host "echo"
-  needs { llm }
-  quality 0.92
-  readonly;
-
-agent Researcher {
-  needs { llm }
-
-  intent research(topic: Str) -> Belief<Str>
-    needs { llm }
-    budget { tokens: 10000, calls: 20, wall: 60s }
-  {
-    let result = echo(topic)?;
-
-    ensure confidence(result) >= 0.80
-      else error("low_confidence", "below threshold", true);
-
-    return result;
-  }
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'h2',
-        text: 'Effects',
-        anchor: 'Effects',
-      },
-      {
-        type: 'p',
-        text: 'Every callable declares the effects it needs. A caller must hold every effect its callee needs, and an intent cannot require an effect outside its agent declaration.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-record Page { url: Str, content: Str, word_count: Int }
-record Summary { text: Str }
-
-tool read_url(url: Str) -> Page
-  from host "read_url"
-  needs { net.get("*.example.com") }
-  quality 0.95
-  readonly;
-
-tool summarize(content: Str, topic: Str) -> Summary
-  from host "summarize"
-  needs { llm }
-  quality 0.95
-  readonly;
-
-agent Researcher {
-  needs { llm, net.get("*.example.com") }
-
-  intent research(topic: Str) -> Belief<Summary>
-    needs { llm, net.get("*.example.com") }
-  {
-    let page = read_url("https://api.example.com/page")?;
-    let summary = summarize(page.content, topic)?;
-    return summary;
-  }
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'p',
-        text: 'Calling an effect that is not declared in needs is E_EFFECT_UNCOVERED. Delegating to a function or intent whose effects the caller does not hold is E_DELEGATION. An intent that needs more than its agent is E_EFFECT_OUTSIDE_AGENT.',
-      },
-      {
-        type: 'h2',
-        text: 'Belief and refinements',
-        anchor: 'Belief and refinements',
-      },
-      {
-        type: 'p',
-        text: 'v1 replaces the v0.3 Uncertain<T> with Belief<T>. Use confidence(x) to read the score, confident(cond, min) to turn a condition into a checked guard, and checked(x, min) to get an Option. Control-flow conditions must be plain Bool; a Belief<Bool> is E_CONDITION_BELIEF.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-record SearchResult { url: Str, title: Str, snippet: Str }
-record Summary { text: Str }
-
-tool search(query: Str) -> List<SearchResult>
-  from host "search"
-  needs { llm }
-  quality 0.92
-  readonly;
-
-tool summarize(content: Str, topic: Str) -> Summary
-  from host "summarize"
-  needs { llm }
-  quality 0.95
-  readonly;
-
-agent Researcher {
-  needs { llm }
-
-  intent research(topic: Str) -> Belief<Summary>
-    needs { llm }
-  {
-    let results = search(topic)?;
-
-    ensure confident(len(results) > 0, 0.80)
-      else error("empty", "search returned no results", true);
-
-    let first = results[0];
-    let summary = summarize(first.snippet, topic)?;
-
-    ensure confidence(summary) >= 0.80
-      else error("low_confidence", "summary below 0.80", true);
-
-    return summary;
-  }
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'p',
-        text: 'The checker proves P0 bounds facts such as len(xs) > 0 before an index, and rejects unproven indexing with E_BOUNDS_UNPROVEN. Refinement predicates must stay in the P0 linear domain or the checker reports E_REFINE_UNSUPPORTED. Integer refinements such as { n: Int | n > 0 } are checked against integer literals (for example passing 0 to n > 0) and rejected with E_REFINE_UNPROVEN when they fail. String length refinements like { u: Str | len(u) > 0 } parse and pass the domain check, but literal length enforcement is not wired up yet. Reading .value on a Belief<T> warns with W_UNCHECKED_BELIEF, or errors with E_UNCHECKED_BELIEF under --strict.',
-      },
-      {
-        type: 'h2',
-        text: 'Provider tests',
-        anchor: 'Provider tests',
-      },
-      {
-        type: 'p',
-        text: 'A test substitutes the outside world with providers. If the test reaches an effect it did not substitute, the checker rejects it before the test runs.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-record Summary { text: Str }
-
-tool summarize(content: Str, topic: Str) -> Summary
-  from host "summarize"
-  needs { llm }
-  quality 0.95
-  readonly;
-
-agent Researcher {
-  needs { llm }
-
-  intent research(topic: Str) -> Belief<Summary>
-    needs { llm }
-  {
-    let summary = summarize(topic, topic)?;
-    return summary;
-  }
-}
-
-test "research with fake world" {
-  with {
-    llm = scripted_llm("[]"),
-    net = fixture_net("{}"),
-    fs = mem_fs(),
-    clock = fixed_clock(1700)
-  };
-
-  let summary = Researcher.research("quantum computing")?;
-
-  ensure confidence(summary) >= 0.80
-    else fail("confidence below 0.80");
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'p',
-        text: 'A missing provider is E_TEST_EFFECT_UNPROVIDED. Binding the wrong provider kind to a slot is E_PROVIDER_KIND. `crux test <file.cx>` checks coverage and runs the tests against the mock providers.',
-      },
-      {
-        type: 'h2',
-        text: 'Budgets',
-        anchor: 'Budgets',
-      },
-      {
-        type: 'p',
-        text: 'v1 budgets are structured clauses with tokens, calls, wall and usd. The P0 checker requires tokens and calls to be non-negative Int literals, accepts wall as a duration literal, rejects empty budgets, and rejects usd with E_BUDGET_INVALID as a later-phase feature.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `budget { tokens: 10000, calls: 20, wall: 60s }`,
-      },
-      {
-        type: 'p',
-        text: 'The mock runtime enforces `tokens` and `calls` before tool dispatch by reserving 100 tokens and one call per tool call. Exceeding a limit stops the run with `budget_exceeded` and writes a trace. `wall` is parsed and syntax-checked but not enforced yet.',
-      },
-      {
-        type: 'h2',
-        text: 'Diagnostics',
-        anchor: 'Diagnostics',
-      },
-      {
-        type: 'p',
-        text: 'Every diagnostic has a stable code, severity, message and source span. The v1 slice currently reports these error and warning codes:',
-      },
-      {
-        type: 'code',
-        lang: 'text',
-        text: `E_SYNTAX
-E_TYPE_MISMATCH
-E_UNKNOWN_NAME
-E_CONDITION_BELIEF
-E_ENSURE_CONTEXT
-E_UNCHECKED_BELIEF
-E_BOUNDS_UNPROVEN
-E_REFINE_UNPROVEN
-E_REFINE_UNSUPPORTED
-E_EFFECT_UNCOVERED
-E_DELEGATION
-E_EFFECT_OUTSIDE_AGENT
-E_TEST_EFFECT_UNPROVIDED
-E_PROVIDER_KIND
-E_BUDGET_INVALID
-W_UNCHECKED_BELIEF  (warning)`,
-      },
-      {
-        type: 'h2',
-        text: 'Not implemented',
-        anchor: 'Not implemented',
-      },
-      {
-        type: 'p',
-        text: 'Incremental --watch rechecks, the WASM checker, system providers, MCP tooling, journal replay, calibration and eval, migration, longterm and episodic memory, compensation execution, wall-clock budget enforcement, and provenance recording (provenance() returns an empty list in the mock runtime) are not implemented yet. The v1 mock runtime covers the acceptance examples, not the full runtime semantics in the spec.',
-      },
-    ],
-  },
-
-  agents: {
-    title: 'Agents',
-    subtitle: 'The top-level unit of a Crux program.',
-    anchors: ['Declaration', 'Capabilities', 'v1 effects', 'Memory declarations'],
-    body: [
-      {
-        type: 'h2',
-        text: 'Declaration',
-        anchor: 'Declaration',
-      },
-      {
-        type: 'p',
-        text: 'An agent is declared with the agent keyword, a name, and a capabilities list. The body contains memory declarations and intent blocks.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `agent AgentName capabilities[tool1, tool2] {
-  // memory declarations
-  // intents
-}`,
-      },
-      {
-        type: 'h2',
-        text: 'Capabilities',
-        anchor: 'Capabilities',
-      },
-      {
-        type: 'p',
-        text: 'Capabilities are the tools this agent is allowed to call. The checker validates every tool call in every intent against this list. Any tool call not in capabilities is a compile error.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `agent BrokenAgent capabilities[search, summarize] {
-  intent "bad" {
-    // deploy not in capabilities → compile error
-    deployed = deploy("api-service")
-  }
-}
-// ✗ tool 'deploy' called in intent "bad" but not declared in agent's capabilities`,
-      },
-      {
-        type: 'h2',
-        text: 'v1 effects',
-        anchor: 'v1 effects',
-      },
-      {
-        type: 'p',
-        text: 'In v1, flat capabilities become typed needs effects. The agent declares the effects its intents may use, and each intent declares the subset it needs. Calls that reach an unheld effect are rejected with E_EFFECT_UNCOVERED, E_DELEGATION, or E_EFFECT_OUTSIDE_AGENT.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-record Summary { text: Str }
-
-tool summarize(content: Str, topic: Str) -> Summary
-  from host "summarize"
-  needs { llm }
-  quality 0.95
-  readonly;
-
-agent Researcher {
-  needs { llm }
-
-  intent research(topic: Str) -> Belief<Summary>
-    needs { llm }
-  {
-    let summary = summarize(topic, topic)?;
-    return summary;
-  }
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'h2',
-        text: 'Memory declarations',
-        anchor: 'Memory declarations',
-      },
-      {
-        type: 'p',
-        text: 'Agents can declare named memory slots with a scope: working (held in memory per agent for the lifetime of a runtime process and restored across runs and agent calls), longterm (intended to persist across runs), or episodic (intended as a log of past results). longterm and episodic are parsed but not executed yet — see the Memory page.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `agent Researcher capabilities[search] {
-  memory working  currentQuery : str
-  memory longterm learnedFacts : str[]
-  memory episodic pastSearches : str[]
-}`,
-      },
-    ],
-  },
-
-  intents: {
-    title: 'Intents',
-    subtitle: 'Named behaviours inside an agent.',
-    anchors: ['Syntax', 'using', 'budget', 'terminate'],
-    body: [
-      {
-        type: 'h2',
-        text: 'Syntax',
-        anchor: 'Syntax',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `intent "intent name {param}" {
-  using tool1, tool2
-  budget tokens = 3000
-  terminate when <condition> or attempts > N
-
-  // steps
-  return <value>
-}`,
-      },
-      {
-        type: 'h2',
-        text: 'using',
-        anchor: 'using',
-      },
-      {
-        type: 'p',
-        text: 'Lists the tools this specific intent will call. Must be a subset of the agent\'s capabilities; if omitted, the intent may use all of the agent\'s declared capabilities. The checker validates every call in the body against the allowed list.',
-      },
-      {
-        type: 'h2',
-        text: 'budget',
-        anchor: 'budget',
-      },
-      {
-        type: 'p',
-        text: 'Sets a token budget. The runtime tracks cumulative token usage and stops further tool calls once the budget is exceeded.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: 'budget tokens = 3000',
-      },
-      {
-        type: 'h2',
-        text: 'terminate',
-        anchor: 'terminate',
-      },
-      {
-        type: 'p',
-        text: 'A loop condition. The intent retries until the condition is met or the attempt limit is hit. If the final result is still below 0.80 confidence, the runtime prints a HUMAN REVIEW REQUIRED warning.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: 'terminate when confidence(summary) > 0.8 or attempts > 3',
+        text: 'crux test hello.cx',
       },
     ],
   },
 
   types: {
     title: 'Types',
-    subtitle: 'Uncertain<T> and how confidence propagates.',
-    anchors: ['Uncertain<T>', 'Confidence propagation', 'Type checking', 'v1 Belief<T>'],
+    subtitle: 'The current 0.1 type surface.',
+    anchors: ['Primitive types', 'Lists', 'Structs and enums', 'No implicit conversion'],
     body: [
-      {
-        type: 'h2',
-        text: 'Uncertain<T>',
-        anchor: 'Uncertain<T>',
-      },
-      {
-        type: 'p',
-        text: 'Every LLM tool call returns an Uncertain<T>. The T is the expected return type. The confidence score (0.0–1.0) reflects how reliable that result is.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `results: Uncertain<Result[]> = search(topic)
-// static checker confidence 0.92 from the tool signature; runtime confidence varies`,
-      },
-      {
-        type: 'h2',
-        text: 'Confidence propagation',
-        anchor: 'Confidence propagation',
-      },
-      {
-        type: 'p',
-        text: 'Confidence propagates multiplicatively through calls. If a tool with base confidence 0.85 receives an input with confidence 0.92, the output has confidence 0.85 × 0.92 = 0.78.',
-      },
+      { type: 'h2', text: 'Primitive types', anchor: 'Primitive types' },
       {
         type: 'code',
         lang: 'text',
-        text: `search(topic)          → Uncertain<Result[], p=0.92>
-summarize(results, ..) → Uncertain<Summary,  p=0.92 × 0.85 = 0.78>`,
+        text: `Int     signed 64-bit integer (int64 in Go)
+Float   64-bit float (float64 in Go)
+Bool    true / false
+String  UTF-8 text
+Unit    result of statements and functions with no return type (not writable)`,
       },
-      {
-        type: 'h2',
-        text: 'Type checking',
-        anchor: 'Type checking',
-      },
-      {
-        type: 'p',
-        text: 'If you annotate a variable with a type, the checker validates it matches the inferred type. Mismatch is a compile error. The inferred confidence is the tool base confidence multiplied by the input confidences.',
-      },
+      { type: 'p', text: 'Functions with no return arrow return Unit. Unit is internal and cannot be written in type positions.' },
+      { type: 'h2', text: 'Lists', anchor: 'Lists' },
       {
         type: 'code',
         lang: 'crux',
-        text: `// ✗ declared Page, inferred Summary
-result: Uncertain<Page> = summarize(page, topic)
-// error: 'result' declared as Uncertain<Page> but inferred as Uncertain<Summary, p=0.85>
-// p=0.85 assumes plain inputs; confidence multiplies through the arguments`,
-      },
-      {
-        type: 'h2',
-        text: 'v1 Belief<T>',
-        anchor: 'v1 Belief<T>',
+        text: `let nums = [1, 2, 3];
+let empty: List<Int> = [];
+println(len(nums), nums[0]);`,
       },
       {
         type: 'p',
-        text: 'v1 uses Belief<T> instead of Uncertain<T>. Tool calls return Result<Belief<T>, Error>, so `?` unwraps provider errors while keeping the confidence attached to the value.',
+        text: 'List literals infer List<T> from their elements. An empty list needs an expected type, for example from a let annotation, branch, argument, or return type. Indexing requires an Int index. Lists have a fixed set of operations in 0.1: literals, indexing, len, and for loops.',
       },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `let summary = summarize(content, topic)?;   // Belief<Summary>
-
-ensure confidence(summary) >= 0.80
-  else error("low_confidence", "below threshold", true);
-
-return summary;`,
-      },
+      { type: 'h2', text: 'Structs and enums', anchor: 'Structs and enums' },
       {
         type: 'p',
-        text: 'Reading .value discards confidence metadata: the checker warns with W_UNCHECKED_BELIEF, or fails with E_UNCHECKED_BELIEF under --strict. Use confident(cond, min) for control flow, checked(x, min) for an Option, and refinement types such as { n: Int | n > 0 } for static obligations.',
+        text: 'Structs group named fields; fields are read-only in 0.1. Enums are tagged unions with unit or payload variants and are compared structurally with ==/!=.',
+      },
+      { type: 'h2', text: 'No implicit conversion', anchor: 'No implicit conversion' },
+      {
+        type: 'p',
+        text: 'Int and Float do not mix. Write 1.0 for a Float. Arithmetic requires matching types, and % requires Int. Ordering works on Int, Float, and String. Equality works on Int, Float, Bool, String, and enums.',
       },
     ],
   },
 
-  parallel: {
-    title: 'parallel {}',
-    subtitle: 'Run multiple tool calls concurrently.',
-    anchors: ['Syntax', 'Semantics', 'Confidence in parallel'],
+  functions: {
+    title: 'Functions & Control Flow',
+    subtitle: 'Bindings, loops, expressions, and returns.',
+    anchors: ['Functions', 'Bindings', 'Control flow', 'Expressions', 'Rules'],
     body: [
-      {
-        type: 'h2',
-        text: 'Syntax',
-        anchor: 'Syntax',
-      },
+      { type: 'h2', text: 'Functions', anchor: 'Functions' },
       {
         type: 'code',
         lang: 'crux',
-        text: `parallel {
-  page1: Uncertain<Page> = read_url(results[0].url)
-  page2: Uncertain<Page> = read_url(results[1].url)
+        text: `fn add(a: Int, b: Int) -> Int {
+    return a + b;
 }
-// page1 and page2 both available after block`,
-      },
-      {
-        type: 'h2',
-        text: 'Semantics',
-        anchor: 'Semantics',
-      },
-      {
-        type: 'p',
-        text: 'All assignments inside parallel {} run concurrently on real OS threads (std::thread in the Rust runtime). The block is blocking — the next line after the block sees all results. There is no cancellation or partial binding: every branch runs to completion, then all results are bound. A tool error in a branch becomes a zero-confidence result rather than skipping the block; exceeding the budget aborts the run after the block.',
-      },
-      {
-        type: 'h2',
-        text: 'Confidence in parallel',
-        anchor: 'Confidence in parallel',
-      },
-      {
-        type: 'p',
-        text: 'Each branch keeps its own independent confidence; branch confidences are not averaged. However, the runtime computes a consistency score from schema completeness across branches. When sources diverge (score below 0.99), every branch confidence is multiplied by that consistency score.',
-      },
-    ],
-  },
 
-  transaction: {
-    title: 'transaction {}',
-    subtitle: 'Blocks that roll back environment changes on null or budget failure.',
-    anchors: ['Syntax', 'Rollback semantics'],
-    body: [
-      {
-        type: 'h2',
-        text: 'Syntax',
-        anchor: 'Syntax',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `transaction {
-  written:  Uncertain<bool> = write_file("config.json", data)
-  deployed: Uncertain<bool> = deploy("api-service")
+fn double(n: Int) -> Int {
+    n * 2   // tail expression
+}
+
+fn greet(name: String) {
+    println("hello", name);
 }`,
       },
       {
-        type: 'h2',
-        text: 'Rollback semantics',
-        anchor: 'Rollback semantics',
+        type: 'p',
+        text: 'Parameters are immutable and must be annotated. Omit the return arrow for a Unit function. A function body is a block; its trailing expression (without a semicolon) is the returned value. A non-Unit function must either have a tail expression or diverge on every path. main takes no parameters and returns Unit.',
+      },
+      { type: 'h2', text: 'Bindings', anchor: 'Bindings' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `let x = 10;          // immutable
+let mut count = 0;   // mutable
+count = count + 1;`,
       },
       {
         type: 'p',
-        text: 'Before the block starts, the runtime snapshots the current environment (all variable bindings). If a step evaluates to Null or the token budget is exceeded, remaining steps are skipped and the snapshot is restored — variables revert to their pre-transaction values. Tool backend errors are represented as zero-confidence Uncertain values, not exceptions, so they do not by themselves trigger a rollback. This is env-level rollback, not DB-level; real side-effects (files written, API calls made) are not undone.',
+        text: 'Only locals declared with let mut can be assigned. Local names may not shadow parameters, other locals, loop variables, pattern bindings, builtins, or top-level declarations. Identifiers starting with __ are reserved.',
+      },
+      { type: 'h2', text: 'Control flow', anchor: 'Control flow' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `if x > 0 {
+    println("positive");
+} else if x == 0 {
+    println("zero");
+} else {
+    println("negative");
+}
+
+while x > 0 {
+    x = x - 1;
+}
+
+for item in items {
+    println(item);
+}
+
+for i, item in items {
+    println(i, item);   // i is Int
+}`,
+      },
+      { type: 'h2', text: 'Expressions', anchor: 'Expressions' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `let label = if n == 0 { "zero" } else { "other" };
+let size = match n {
+    0 => 10,
+    1 => 20,
+    other => other * 10,
+};
+let block_value = {
+    let base = 4;
+    base * 3
+};`,
+      },
+      { type: 'h2', text: 'Rules', anchor: 'Rules' },
+      {
+        type: 'p',
+        text: '&& and || require Bool and short-circuit. + concatenates String as well as adding numbers. if used as an expression needs an else branch. Blocks evaluate to their tail expression or Unit when absent. Assignment is an expression of type Unit. Struct fields cannot be assigned.',
+      },
+    ],
+  },
+
+  data: {
+    title: 'Structs, Enums & Match',
+    subtitle: 'Product types, sum types, and exhaustive matching.',
+    anchors: ['Structs', 'Enums', 'Match', 'Exhaustiveness'],
+    body: [
+      { type: 'h2', text: 'Structs', anchor: 'Structs' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn main() {
+    let p = Point { x: 2, y: 3 };
+    println(p.x + p.y);
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Struct construction requires every field exactly once; unknown, missing, or duplicate fields are type errors. Fields are accessed with a dot and are immutable in 0.1. By-value recursive types are rejected; recursion through List<T> is allowed.',
+      },
+      { type: 'h2', text: 'Enums', anchor: 'Enums' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `enum Shape {
+    Circle(Int),
+    Rect(Int, Int),
+    Empty,
+}
+
+let a = Shape.Circle(2);
+let b = Shape.Rect(4, 5);
+let c = Shape.Empty;`,
+      },
+      {
+        type: 'p',
+        text: 'Variants are unit (no payload) or tuple variants with typed payloads. enum values support == and !=, comparing variant tags and payloads deeply (including List payloads). Struct and list equality are not supported.',
+      },
+      { type: 'h2', text: 'Match', anchor: 'Match' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn area(shape: Shape) -> Int {
+    match shape {
+        Shape.Circle(r) => 3 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Empty => 0,
+    }
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Patterns support wildcard _, a binding name (catch-all), integer/string/bool literals, and Enum.Variant / Enum.Variant(p1, p2, ...). Variant payload patterns may only be _ or a binding name. The scrutinee is evaluated once. A catch-all must be the last arm, and duplicate arms or bindings are rejected.',
+      },
+      { type: 'h2', text: 'Exhaustiveness', anchor: 'Exhaustiveness' },
+      {
+        type: 'p',
+        text: 'Enum matches must cover every variant (or end with a catch-all). Bool matches must cover true and false (or a catch-all). Int and String matches require a catch-all. Missing cases report E_MATCH_NOT_EXHAUSTIVE; an early catch-all reports E_MATCH_ORDER.',
+      },
+    ],
+  },
+
+  tests: {
+    title: 'Tests',
+    subtitle: 'Inline test blocks compiled to Go tests.',
+    anchors: ['Syntax', 'Running tests', 'Assertions'],
+    body: [
+      { type: 'h2', text: 'Syntax', anchor: 'Syntax' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn double(n: Int) -> Int {
+    n * 2
+}
+
+test "double works" {
+    assert(double(2) == 4);
+    assert(double(-3) == -6);
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Test bodies have type Unit and can call any top-level function. Test names must be unique. A file with tests does not need a main function for crux test; run and build still require main.',
+      },
+      { type: 'h2', text: 'Running tests', anchor: 'Running tests' },
+      {
+        type: 'code',
+        lang: 'bash',
+        text: `crux test file.cx
+# go test -v runs generated TestT* functions`,
+      },
+      { type: 'h2', text: 'Assertions', anchor: 'Assertions' },
+      {
+        type: 'p',
+        text: 'assert(cond) panics with file:line coordinates when cond is false, so a failed test points at the failing source line. assert requires a Bool and is also usable in normal programs.',
       },
     ],
   },
@@ -869,309 +367,145 @@ return summary;`,
   cli: {
     title: 'Commands',
     subtitle: 'The crux CLI reference.',
-    anchors: ['Run a file', 'Flags', 'Environment'],
+    anchors: ['Commands', 'Diagnostics', 'Program arguments'],
     body: [
-      {
-        type: 'h2',
-        text: 'Run a file',
-        anchor: 'Run a file',
-      },
-      {
-        type: 'code',
-        lang: 'bash',
-        text: `crux [--mock] <file.cx>
-crux run [--mock] <file.cx>
-crux run [--mock] "description"
-crux check [--strict] <file.cx>
-crux test <file.cx>`,
-      },
-      {
-        type: 'p',
-        text: 'Files without a pragma use the v0.3 surface. Files that start with `crux 1;` opt into the in-progress v1 checker. `crux test` currently supports v1 sources only: it checks test provider coverage and runs the tests against substituted mock providers. `crux run` for v1 currently requires `--mock`; `crux run "description"` builds and runs a v0.3 inline agent from a natural-language description.',
-      },
-      {
-        type: 'h2',
-        text: 'Flags',
-        anchor: 'Flags',
-      },
+      { type: 'h2', text: 'Commands', anchor: 'Commands' },
       {
         type: 'code',
         lang: 'text',
-        text: `--mock      Force mock backend (no API key needed)
---strict    Treat v1 unchecked-belief warnings as errors
---version   Print compiler version (-V also works)
---help      Print usage (-h also works)`,
+        text: `crux check <file.cx> [--json]     Parse and typecheck
+crux run <file.cx> [-- args...]   Compile and run a program
+crux build <file.cx> [-o <path>]  Build a native binary (default ./<stem>)
+crux test <file.cx>               Run inline test blocks
+crux version                      Print version
+crux help                         Show help`,
       },
+      { type: 'p', text: 'check prints ok: <file> or [] with --json on success. build is silent on success and writes ./<stem> unless -o is given. Usage errors exit with status 2; compile, run, and test failures exit nonzero.' },
+      { type: 'h2', text: 'Diagnostics', anchor: 'Diagnostics' },
       {
-        type: 'h2',
-        text: 'Environment',
-        anchor: 'Environment',
+        type: 'p',
+        text: 'Most errors render as error[CODE]: message with file:line:col, the source line, a caret span, and an optional help line. Diagnostic codes include E_LEX, E_RESERVED_IDENT, E_SYNTAX, E_NAME, E_TYPE, E_MUT, E_CALL, E_MATCH, E_MATCH_NOT_EXHAUSTIVE, E_MATCH_ORDER, and E_INFER. check --json prints a JSON array on stdout; pretty diagnostics go to stderr.',
       },
+      { type: 'h2', text: 'Program arguments', anchor: 'Program arguments' },
       {
         type: 'code',
         lang: 'bash',
-        text: `ANTHROPIC_API_KEY=sk-...  # enables the Anthropic/Claude backend for v0.3 runs; unset falls back to mock. v1 runs currently require --mock.`,
+        text: 'crux run app.cx -- one two',
+      },
+      {
+        type: 'p',
+        text: 'Arguments after -- are passed to the built program. Crux 0.1 has no builtin for reading process arguments yet.',
       },
     ],
   },
 
   examples: {
     title: 'Examples',
-    subtitle: 'Real .cx programs to copy from.',
-    anchors: ['Research agent', 'Deploy agent', 'Bad agent', 'v1 examples'],
+    subtitle: 'Small .cx programs to copy from.',
+    anchors: ['Enums and match', 'Structs', 'Lists', 'Tests'],
     body: [
-      {
-        type: 'h2',
-        text: 'Research agent',
-        anchor: 'Research agent',
-      },
+      { type: 'h2', text: 'Enums and match', anchor: 'Enums and match' },
       {
         type: 'code',
         lang: 'crux',
-        text: `agent Researcher capabilities[search, read_url, summarize] {
+        text: `enum Shape {
+    Circle(Int),
+    Rect(Int, Int),
+    Empty,
+}
 
-  memory working currentQuery: str
-
-  intent "research {topic}" {
-    using search, read_url, summarize
-    budget tokens = 10000
-    terminate when confidence(summary) > 0.8 or attempts > 3
-
-    results: Uncertain<Result[]> = search(topic)
-
-    parallel {
-      page1: Uncertain<Page> = read_url(results[0].url)
-      page2: Uncertain<Page> = read_url(results[1].url)
+fn area(shape: Shape) -> Int {
+    match shape {
+        Shape.Circle(r) => 3 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Empty => 0,
     }
-
-    summary: Uncertain<Summary> = summarize(page1, topic)
-    return summary
-  }
 }
 
-run Researcher."research {topic}"("quantum computing")`,
+fn main() {
+    println(area(Shape.Circle(2)));
+    println(area(Shape.Rect(4, 5)));
+    println(area(Shape.Empty));
+}`,
       },
-      {
-        type: 'h2',
-        text: 'Deploy agent',
-        anchor: 'Deploy agent',
-      },
+      { type: 'h2', text: 'Structs', anchor: 'Structs' },
       {
         type: 'code',
         lang: 'crux',
-        text: `agent DeployAgent capabilities[write_file, deploy] {
+        text: `struct Point {
+    x: Int,
+    y: Int,
+}
 
-  intent "write and deploy config" {
-    using write_file, deploy
-    budget tokens = 2000
+fn manhattan(a: Point, b: Point) -> Int {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    let ax = if dx < 0 { -dx } else { dx };
+    let ay = if dy < 0 { -dy } else { dy };
+    ax + ay
+}
 
-    transaction {
-      written:  Uncertain<bool> = write_file("config.json", "data")
-      deployed: Uncertain<bool> = deploy("api-service")
+fn main() {
+    let a = Point { x: 1, y: 4 };
+    let b = Point { x: 5, y: 1 };
+    println(manhattan(a, b));
+}`,
+      },
+      { type: 'h2', text: 'Lists', anchor: 'Lists' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn sum(xs: List<Int>) -> Int {
+    let mut total = 0;
+    for x in xs {
+        total = total + x;
     }
-
-    return deployed
-  }
+    total
 }
 
-run DeployAgent."write and deploy config"()`,
+fn main() {
+    let nums = [10, 20, 30, 40];
+    println("sum", sum(nums), "len", len(nums));
+    for i, x in nums {
+        println(i, x);
+    }
+}`,
       },
-      {
-        type: 'h2',
-        text: 'Bad agent',
-        anchor: 'Bad agent',
-      },
-      {
-        type: 'p',
-        text: 'This program fails the checker — deploy is not in capabilities:',
-      },
+      { type: 'h2', text: 'Tests', anchor: 'Tests' },
       {
         type: 'code',
         lang: 'crux',
-        text: `agent BrokenAgent capabilities[search, summarize] {
-  intent "deploy without permission" {
-    results  = search("targets")
-    deployed = deploy("prod-server")  // ← compile error
-    return deployed
-  }
-}
-// ✗ tool 'deploy' called in intent "deploy without permission" but not declared in agent's capabilities`,
-      },
-      {
-        type: 'h2',
-        text: 'v1 examples',
-        anchor: 'v1 examples',
-      },
-      {
-        type: 'p',
-        text: 'The full v1 acceptance example in the repository is examples/v1/research.cx. This compact program shows the same pieces: a tool with needs effects, a refinement type, Belief<Summary>, a provider-substituted test, a mock run, and the bad examples described below.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: `crux 1;
-
-record Summary { text: Str }
-
-tool summarize(content: Str, topic: Str) -> Summary
-  from host "summarize"
-  needs { llm }
-  quality 0.95
-  readonly;
-
-agent Researcher {
-  needs { llm }
-
-  intent research(topic: { t: Str | len(t) > 0 }) -> Belief<Summary>
-    needs { llm }
-  {
-    let summary = summarize(topic, topic)?;
-
-    ensure confidence(summary) >= 0.80
-      else error("low_confidence", "summary below 0.80", true);
-
-    return summary;
-  }
+        text: `fn is_even(n: Int) -> Bool {
+    n % 2 == 0
 }
 
-test "research with fake world" {
-  with { llm = scripted_llm("[]") };
-
-  let summary = Researcher.research("quantum computing")?;
-  ensure confidence(summary) >= 0.80
-    else fail("confidence below 0.80");
-}
-
-run Researcher.research("quantum computing");`,
-      },
-      {
-        type: 'p',
-        text: 'The bad examples each fail with one intended code: bad_effect.cx → E_EFFECT_UNCOVERED, bad_delegation.cx → E_DELEGATION, bad_bounds.cx → E_BOUNDS_UNPROVEN, bad_provider.cx → E_TEST_EFFECT_UNPROVIDED, bad_type.cx → E_TYPE_MISMATCH, and bad_budget_invalid.cx → E_BUDGET_INVALID. bad_budget.cx passes the checker but stops at runtime with budget_exceeded.',
+test "parity" {
+    assert(is_even(4));
+    assert(!is_even(5));
+}`,
       },
     ],
   },
 
-  memory: {
-    title: 'Memory',
-    subtitle: 'Memory scopes and what currently persists.',
-    anchors: ['working', 'longterm', 'episodic'],
+  roadmap: {
+    title: 'Status & Roadmap',
+    subtitle: 'What works today and what is planned next.',
+    anchors: ['Implemented', 'Planned next', 'Not in 0.1'],
     body: [
-      {
-        type: 'h2',
-        text: 'working',
-        anchor: 'working',
-      },
+      { type: 'h2', text: 'Implemented', anchor: 'Implemented' },
       {
         type: 'p',
-        text: 'Held in memory per agent for the lifetime of a single runtime process. Values written in a run or agent call are restored into the next run of that agent within the same process; nothing is persisted to disk across separate crux invocations.',
+        text: 'Single-file Crux programs with functions, structs, enums, exhaustive match, lists, let/let mut, assignment to mutable locals, if/else, while, for loops, return, blocks, and expression-oriented control flow. Builtins: println, print, eprintln, len, str, assert, now_ms, sleep. Inline tests, coded diagnostics, JSON diagnostics, and check/run/build/test.',
       },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: 'memory working currentQuery: str',
-      },
-      {
-        type: 'h2',
-        text: 'longterm',
-        anchor: 'longterm',
-      },
+      { type: 'h2', text: 'Planned next', anchor: 'Planned next' },
       {
         type: 'p',
-        text: 'Syntax is parsed and accepted. Runtime persistence is not implemented yet — the planned v1 memory design is described in docs/spec/v1.md. Goal: file-backed persistence across runs.',
+        text: 'Option<T> and Result<T, E> with ?, imports and multi-file projects, maps, string interpolation, methods and closures, a formatter, linting, crux new, watch mode, HTTP/JSON/SQLite batteries, Go package imports, an LSP, a package registry, concurrency primitives, and a browser playground.',
       },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: 'memory longterm learnedFacts: str[]  // parsed, not yet executed',
-      },
-      {
-        type: 'h2',
-        text: 'episodic',
-        anchor: 'episodic',
-      },
+      { type: 'h2', text: 'Not in 0.1', anchor: 'Not in 0.1' },
       {
         type: 'p',
-        text: 'Syntax is parsed and accepted. Runtime persistence is not implemented yet — the planned v1 memory design is described in docs/spec/v1.md. Goal: append-only log of past results per agent.',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: 'memory episodic pastSearches: str[]  // parsed, not yet executed',
-      },
-    ],
-  },
-
-  budget: {
-    title: 'Budget',
-    subtitle: 'Token limits per intent.',
-    anchors: ['Syntax', 'Enforcement'],
-    body: [
-      {
-        type: 'h2',
-        text: 'Syntax',
-        anchor: 'Syntax',
-      },
-      {
-        type: 'code',
-        lang: 'crux',
-        text: 'budget tokens = 3000',
-      },
-      {
-        type: 'h2',
-        text: 'Enforcement',
-        anchor: 'Enforcement',
-      },
-      {
-        type: 'p',
-        text: 'For v0.3, the runtime tracks cumulative token usage and stops further tool calls once the budget is exceeded. When the Anthropic backend is active, token counts come from the API response. With the mock backend, each call adds a random estimate of 150–400 tokens. For v1, intents validate `budget { tokens, calls, wall }` clauses; the mock runtime enforces `tokens` and `calls` before tool dispatch by reserving 100 tokens and one call per tool call, while `wall` is parsed and syntax-checked but not enforced yet.',
-      },
-    ],
-  },
-
-  confidence: {
-    title: 'Confidence',
-    subtitle: 'How uncertainty flows through a program.',
-    anchors: ['Base values', 'Propagation', 'Threshold'],
-    body: [
-      {
-        type: 'h2',
-        text: 'Base values',
-        anchor: 'Base values',
-      },
-      {
-        type: 'p',
-        text: 'The checker assigns each built-in tool a base confidence reflecting typical reliability (the mock backend randomizes around these values and the Anthropic backend returns its own confidence):',
-      },
-      {
-        type: 'code',
-        lang: 'text',
-        text: `search     → 0.92
-read_url   → 0.88
-summarize  → 0.85
-write_file → 0.99
-deploy     → 0.95
-http_get   → 0.90
-http_post  → 0.90
-classify   → 0.78
-extract    → 0.82`,
-      },
-      {
-        type: 'h2',
-        text: 'Propagation',
-        anchor: 'Propagation',
-      },
-      {
-        type: 'p',
-        text: 'The checker models propagation multiplicatively: when a tool call receives Uncertain inputs, its static confidence is tool_base × each input confidence (and the runtime similarly multiplies the backend confidence by received input confidences). This models the compounding uncertainty of chained model calls.',
-      },
-      {
-        type: 'h2',
-        text: 'Threshold',
-        anchor: 'Threshold',
-      },
-      {
-        type: 'p',
-        text: 'The runtime display threshold is 0.80. Results below 0.80 are printed with a HUMAN REVIEW REQUIRED warning. Retry/stop behaviour is controlled by terminate when ... or attempts > N.',
+        text: 'No agent-specific features (Belief<T>, budgets, journaled replay, eval harnesses, authority keywords). No borrow checker or manual memory management. No native machine-code backend yet; the compiler currently lowers to Go. No published packages, installers, or package registry yet.',
       },
     ],
   },

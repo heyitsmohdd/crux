@@ -1,0 +1,12 @@
+fn greet(name: String) {
+    println("hello,", name + "!");
+}
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() {
+    greet("crux");
+    println("2 + 3 =", add(2, 3));
+}
