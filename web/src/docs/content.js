@@ -129,6 +129,10 @@ cargo build --release
 # binary at ./target/release/crux`,
       },
       {
+        type: 'p',
+        text: 'Add `compiler/target/release` to your `PATH`, or prefix the commands below with `./target/release/` from the `compiler/` directory.',
+      },
+      {
         type: 'h2',
         text: 'Verify',
         anchor: 'Verify',
@@ -136,7 +140,7 @@ cargo build --release
       {
         type: 'code',
         lang: 'bash',
-        text: 'crux --version\n# crux 0.3.0',
+        text: './target/release/crux --version\n# crux 0.3.0',
       },
     ],
   },
@@ -193,14 +197,18 @@ ANTHROPIC_API_KEY=sk-... crux hello.cx`,
         anchor: 'What you see',
       },
       {
+        type: 'p',
+        text: 'Representative mock output (token counts and confidences vary per run):',
+      },
+      {
         type: 'code',
         lang: 'text',
-        text: `  CRUX v0.3  —  hello.cx
+        text: `  CRUX v0.3.0  —  hello.cx
   backend: mock
 
-─────────────────────────────────────────
+───────────────────────────────────────────────────────
   TYPE & CAPABILITY CHECK
-─────────────────────────────────────────
+───────────────────────────────────────────────────────
 
   agent Researcher
   capabilities: [search, summarize]
@@ -208,19 +216,39 @@ ANTHROPIC_API_KEY=sk-... crux hello.cx`,
     intent "research {topic}"
     ✓ cap: search
     ✓ cap: summarize
-    results  : Uncertain<Result[], p=0.92>
-    summary  : Uncertain<Summary, p=0.78>
-    return   : Uncertain<Summary, p=0.78>
+    results         : Uncertain<Result[], p=0.92>
+    summary         : Uncertain<Summary, p=0.78>
+    return          : Uncertain<Summary, p=0.78>
 
   ✓ Check passed
 
-─────────────────────────────────────────
-  RUNNING
-─────────────────────────────────────────
+───────────────────────────────────────────────────────
+  EXECUTION
+───────────────────────────────────────────────────────
 
-  intent "research {topic}"  →  "quantum computing"
-  ...
-  return: Uncertain<Summary, p=0.78>`,
+  Researcher.research {topic}
+
+  budget: 2000 tokens
+  → results      [p=0.90] Result[]
+  → summary      [p=0.73] Summary
+
+  RESULT
+  type       : Summary
+  confidence : 0.73
+  summary    : quantum computing is a rapidly evolving field. Key findings indicate promising d...
+  topic      : quantum computing
+  word_count : 150
+
+  ⚠ HUMAN REVIEW REQUIRED
+  Confidence 0.73 < threshold 0.80
+  Agent flagged this result for human verification.
+
+  tokens used: ~558
+  trace → crux-trace.json`,
+      },
+      {
+        type: 'p',
+        text: 'When confidence is at least 0.80 the runtime prints "✓ Confidence threshold met" instead of the human-review warning.',
       },
       {
         type: 'h2',
@@ -327,9 +355,20 @@ run Researcher.research("quantum computing");`,
       {
         type: 'code',
         lang: 'crux',
-        text: `tool read_url(url: Str) -> Page
+        text: `crux 1;
+
+record Page { url: Str, content: Str, word_count: Int }
+record Summary { text: Str }
+
+tool read_url(url: Str) -> Page
   from host "read_url"
   needs { net.get("*.example.com") }
+  quality 0.95
+  readonly;
+
+tool summarize(content: Str, topic: Str) -> Summary
+  from host "summarize"
+  needs { llm }
   quality 0.95
   readonly;
 
@@ -343,7 +382,9 @@ agent Researcher {
     let summary = summarize(page.content, topic)?;
     return summary;
   }
-}`,
+}
+
+run Researcher.research("quantum computing");`,
       },
       {
         type: 'p',
@@ -361,20 +402,49 @@ agent Researcher {
       {
         type: 'code',
         lang: 'crux',
-        text: `let results = search(topic)?;
+        text: `crux 1;
 
-ensure confident(len(results) > 0, 0.80)
-  else error("empty", "search returned no results", true);
+record SearchResult { url: Str, title: Str, snippet: Str }
+record Summary { text: Str }
 
-let first = results[0];
-let summary = summarize(first.snippet, topic)?;
+tool search(query: Str) -> List<SearchResult>
+  from host "search"
+  needs { llm }
+  quality 0.92
+  readonly;
 
-ensure confidence(summary) >= 0.80
-  else error("low_confidence", "summary below 0.80", true);`,
+tool summarize(content: Str, topic: Str) -> Summary
+  from host "summarize"
+  needs { llm }
+  quality 0.95
+  readonly;
+
+agent Researcher {
+  needs { llm }
+
+  intent research(topic: Str) -> Belief<Summary>
+    needs { llm }
+  {
+    let results = search(topic)?;
+
+    ensure confident(len(results) > 0, 0.80)
+      else error("empty", "search returned no results", true);
+
+    let first = results[0];
+    let summary = summarize(first.snippet, topic)?;
+
+    ensure confidence(summary) >= 0.80
+      else error("low_confidence", "summary below 0.80", true);
+
+    return summary;
+  }
+}
+
+run Researcher.research("quantum computing");`,
       },
       {
         type: 'p',
-        text: 'The checker proves P0 bounds facts such as len(xs) > 0 before an index, and rejects unproven indexing with E_BOUNDS_UNPROVEN. Refinements such as { u: Str | len(u) > 0 } are checked for literals and rejected with E_REFINE_UNPROVEN when they cannot hold. Reading .value on a Belief<T> warns with W_UNCHECKED_BELIEF, or errors with E_UNCHECKED_BELIEF under --strict.',
+        text: 'The checker proves P0 bounds facts such as len(xs) > 0 before an index, and rejects unproven indexing with E_BOUNDS_UNPROVEN. Refinement predicates must stay in the P0 linear domain or the checker reports E_REFINE_UNSUPPORTED. Integer refinements such as { n: Int | n > 0 } are checked against integer literals (for example passing 0 to n > 0) and rejected with E_REFINE_UNPROVEN when they fail. String length refinements like { u: Str | len(u) > 0 } parse and pass the domain check, but literal length enforcement is not wired up yet. Reading .value on a Belief<T> warns with W_UNCHECKED_BELIEF, or errors with E_UNCHECKED_BELIEF under --strict.',
       },
       {
         type: 'h2',
@@ -388,7 +458,28 @@ ensure confidence(summary) >= 0.80
       {
         type: 'code',
         lang: 'crux',
-        text: `test "research with fake world" {
+        text: `crux 1;
+
+record Summary { text: Str }
+
+tool summarize(content: Str, topic: Str) -> Summary
+  from host "summarize"
+  needs { llm }
+  quality 0.95
+  readonly;
+
+agent Researcher {
+  needs { llm }
+
+  intent research(topic: Str) -> Belief<Summary>
+    needs { llm }
+  {
+    let summary = summarize(topic, topic)?;
+    return summary;
+  }
+}
+
+test "research with fake world" {
   with {
     llm = scripted_llm("[]"),
     net = fixture_net("{}"),
@@ -400,7 +491,9 @@ ensure confidence(summary) >= 0.80
 
   ensure confidence(summary) >= 0.80
     else fail("confidence below 0.80");
-}`,
+}
+
+run Researcher.research("quantum computing");`,
       },
       {
         type: 'p',
@@ -413,7 +506,7 @@ ensure confidence(summary) >= 0.80
       },
       {
         type: 'p',
-        text: 'v1 budgets are structured clauses with tokens, calls, wall and usd. The P0 checker accepts tokens, calls and wall, rejects malformed or negative values with E_BUDGET_INVALID, and rejects usd as a later-phase feature.',
+        text: 'v1 budgets are structured clauses with tokens, calls, wall and usd. The P0 checker requires tokens and calls to be non-negative Int literals, accepts wall as a duration literal, rejects empty budgets, and rejects usd with E_BUDGET_INVALID as a later-phase feature.',
       },
       {
         type: 'code',
@@ -422,7 +515,7 @@ ensure confidence(summary) >= 0.80
       },
       {
         type: 'p',
-        text: 'The mock runtime enforces token and call limits before tool dispatch. Exceeding a limit stops the run with budget_exceeded and writes a trace.',
+        text: 'The mock runtime enforces `tokens` and `calls` before tool dispatch by reserving 100 tokens and one call per tool call. Exceeding a limit stops the run with `budget_exceeded` and writes a trace. `wall` is parsed and syntax-checked but not enforced yet.',
       },
       {
         type: 'h2',
@@ -431,7 +524,7 @@ ensure confidence(summary) >= 0.80
       },
       {
         type: 'p',
-        text: 'Every diagnostic has a stable code, severity, message and source span. The v1 slice currently reports:',
+        text: 'Every diagnostic has a stable code, severity, message and source span. The v1 slice currently reports these error and warning codes:',
       },
       {
         type: 'code',
@@ -440,6 +533,7 @@ ensure confidence(summary) >= 0.80
 E_TYPE_MISMATCH
 E_UNKNOWN_NAME
 E_CONDITION_BELIEF
+E_ENSURE_CONTEXT
 E_UNCHECKED_BELIEF
 E_BOUNDS_UNPROVEN
 E_REFINE_UNPROVEN
@@ -449,7 +543,8 @@ E_DELEGATION
 E_EFFECT_OUTSIDE_AGENT
 E_TEST_EFFECT_UNPROVIDED
 E_PROVIDER_KIND
-E_BUDGET_INVALID`,
+E_BUDGET_INVALID
+W_UNCHECKED_BELIEF  (warning)`,
       },
       {
         type: 'h2',
@@ -458,7 +553,7 @@ E_BUDGET_INVALID`,
       },
       {
         type: 'p',
-        text: 'Incremental --watch rechecks, the WASM checker, system providers, MCP tooling, journal replay, calibration and eval, migration, longterm and episodic memory, and compensation execution are not implemented yet. The v1 mock runtime covers the acceptance examples, not the full runtime semantics in the spec.',
+        text: 'Incremental --watch rechecks, the WASM checker, system providers, MCP tooling, journal replay, calibration and eval, migration, longterm and episodic memory, compensation execution, wall-clock budget enforcement, and provenance recording (provenance() returns an empty list in the mock runtime) are not implemented yet. The v1 mock runtime covers the acceptance examples, not the full runtime semantics in the spec.',
       },
     ],
   },
@@ -503,7 +598,7 @@ E_BUDGET_INVALID`,
     deployed = deploy("api-service")
   }
 }
-// ✗ Agent 'BrokenAgent' uses tool 'deploy' but 'deploy' not in capabilities`,
+// ✗ tool 'deploy' called in intent "bad" but not declared in agent's capabilities`,
       },
       {
         type: 'h2',
@@ -519,17 +614,26 @@ E_BUDGET_INVALID`,
         lang: 'crux',
         text: `crux 1;
 
+record Summary { text: Str }
+
+tool summarize(content: Str, topic: Str) -> Summary
+  from host "summarize"
+  needs { llm }
+  quality 0.95
+  readonly;
+
 agent Researcher {
-  needs { llm, net.get("*.example.com") }
+  needs { llm }
 
   intent research(topic: Str) -> Belief<Summary>
-    needs { llm, net.get("*.example.com") }
+    needs { llm }
   {
-    // calls to tools or other intents must be covered here
-    let summary = summarize(topic)?;
+    let summary = summarize(topic, topic)?;
     return summary;
   }
-}`,
+}
+
+run Researcher.research("quantum computing");`,
       },
       {
         type: 'h2',
@@ -538,7 +642,7 @@ agent Researcher {
       },
       {
         type: 'p',
-        text: 'Agents can declare named memory slots with a scope: working (shared across intents within a run), longterm (persisted across runs), or episodic (log of past results).',
+        text: 'Agents can declare named memory slots with a scope: working (held in memory per agent for the lifetime of a runtime process and restored across runs and agent calls), longterm (intended to persist across runs), or episodic (intended as a log of past results). longterm and episodic are parsed but not executed yet — see the Memory page.',
       },
       {
         type: 'code',
@@ -581,7 +685,7 @@ agent Researcher {
       },
       {
         type: 'p',
-        text: 'Lists the tools this specific intent will call. Must be a subset of the agent\'s capabilities. The checker validates every call in the body against this list.',
+        text: 'Lists the tools this specific intent will call. Must be a subset of the agent\'s capabilities; if omitted, the intent may use all of the agent\'s declared capabilities. The checker validates every call in the body against the allowed list.',
       },
       {
         type: 'h2',
@@ -590,7 +694,7 @@ agent Researcher {
       },
       {
         type: 'p',
-        text: 'Sets a token budget. The runtime tracks cumulative token usage and stops the intent with an error if the budget is exceeded.',
+        text: 'Sets a token budget. The runtime tracks cumulative token usage and stops further tool calls once the budget is exceeded.',
       },
       {
         type: 'code',
@@ -604,7 +708,7 @@ agent Researcher {
       },
       {
         type: 'p',
-        text: 'A loop condition. The intent retries until the condition is met or the attempt limit is hit. On max attempts with confidence still below threshold, escalates to human.',
+        text: 'A loop condition. The intent retries until the condition is met or the attempt limit is hit. If the final result is still below 0.80 confidence, the runtime prints a HUMAN REVIEW REQUIRED warning.',
       },
       {
         type: 'code',
@@ -632,7 +736,7 @@ agent Researcher {
         type: 'code',
         lang: 'crux',
         text: `results: Uncertain<Result[]> = search(topic)
-// results.confidence = 0.92 (from tool signature)`,
+// static checker confidence 0.92 from the tool signature; runtime confidence varies`,
       },
       {
         type: 'h2',
@@ -656,14 +760,15 @@ summarize(results, ..) → Uncertain<Summary,  p=0.92 × 0.85 = 0.78>`,
       },
       {
         type: 'p',
-        text: 'If you annotate a variable with a type, the checker validates it matches the inferred type. Mismatch is a compile error.',
+        text: 'If you annotate a variable with a type, the checker validates it matches the inferred type. Mismatch is a compile error. The inferred confidence is the tool base confidence multiplied by the input confidences.',
       },
       {
         type: 'code',
         lang: 'crux',
         text: `// ✗ declared Page, inferred Summary
 result: Uncertain<Page> = summarize(page, topic)
-// ✗ 'result' declared as Uncertain<Page> but inferred as Uncertain<Summary>`,
+// error: 'result' declared as Uncertain<Page> but inferred as Uncertain<Summary, p=0.85>
+// p=0.85 assumes plain inputs; confidence multiplies through the arguments`,
       },
       {
         type: 'h2',
@@ -672,7 +777,7 @@ result: Uncertain<Page> = summarize(page, topic)
       },
       {
         type: 'p',
-        text: 'v1 uses Belief<T> instead of Uncertain<T>. Tool calls return Result<Belief<T>, Error>, so `?` unwraps transport and schema failures while keeping the confidence attached to the value.',
+        text: 'v1 uses Belief<T> instead of Uncertain<T>. Tool calls return Result<Belief<T>, Error>, so `?` unwraps provider errors while keeping the confidence attached to the value.',
       },
       {
         type: 'code',
@@ -686,7 +791,7 @@ return summary;`,
       },
       {
         type: 'p',
-        text: 'Reading .value discards confidence and provenance: the checker warns with W_UNCHECKED_BELIEF, or fails with E_UNCHECKED_BELIEF under --strict. Use confident(cond, min) for control flow, checked(x, min) for an Option, and refinement types such as { u: Str | len(u) > 0 } for static obligations.',
+        text: 'Reading .value discards confidence metadata: the checker warns with W_UNCHECKED_BELIEF, or fails with E_UNCHECKED_BELIEF under --strict. Use confident(cond, min) for control flow, checked(x, min) for an Option, and refinement types such as { n: Int | n > 0 } for static obligations.',
       },
     ],
   },
@@ -717,7 +822,7 @@ return summary;`,
       },
       {
         type: 'p',
-        text: 'All assignments inside parallel {} run concurrently on real OS threads (std::thread in the Rust runtime). The block is blocking — the next line after the block sees all results. There is no partial progress; either all succeed or the block fails.',
+        text: 'All assignments inside parallel {} run concurrently on real OS threads (std::thread in the Rust runtime). The block is blocking — the next line after the block sees all results. There is no cancellation or partial binding: every branch runs to completion, then all results are bound. A tool error in a branch becomes a zero-confidence result rather than skipping the block; exceeding the budget aborts the run after the block.',
       },
       {
         type: 'h2',
@@ -726,14 +831,14 @@ return summary;`,
       },
       {
         type: 'p',
-        text: 'Each branch has its own independent confidence. Confidence does not merge across branches — each result carries its own Uncertain<T> independently.',
+        text: 'Each branch keeps its own independent confidence; branch confidences are not averaged. However, the runtime computes a consistency score from schema completeness across branches. When sources diverge (score below 0.99), every branch confidence is multiplied by that consistency score.',
       },
     ],
   },
 
   transaction: {
     title: 'transaction {}',
-    subtitle: 'Atomic blocks that roll back on failure.',
+    subtitle: 'Blocks that roll back environment changes on null or budget failure.',
     anchors: ['Syntax', 'Rollback semantics'],
     body: [
       {
@@ -756,7 +861,7 @@ return summary;`,
       },
       {
         type: 'p',
-        text: 'Before the block starts, the runtime snapshots the current environment (all variable bindings). If any step inside the block throws, the snapshot is restored — variables revert to their pre-transaction values. This is env-level rollback, not DB-level; real side-effects (files written, API calls made) are not undone.',
+        text: 'Before the block starts, the runtime snapshots the current environment (all variable bindings). If a step evaluates to Null or the token budget is exceeded, remaining steps are skipped and the snapshot is restored — variables revert to their pre-transaction values. Tool backend errors are represented as zero-confidence Uncertain values, not exceptions, so they do not by themselves trigger a rollback. This is env-level rollback, not DB-level; real side-effects (files written, API calls made) are not undone.',
       },
     ],
   },
@@ -776,12 +881,13 @@ return summary;`,
         lang: 'bash',
         text: `crux [--mock] <file.cx>
 crux run [--mock] <file.cx>
+crux run [--mock] "description"
 crux check [--strict] <file.cx>
 crux test <file.cx>`,
       },
       {
         type: 'p',
-        text: 'Files without a pragma use the v0.3 surface. Files that start with `crux 1;` opt into the in-progress v1 checker. `crux test` currently supports v1 sources: it checks test provider coverage and runs the tests against substituted mock providers.',
+        text: 'Files without a pragma use the v0.3 surface. Files that start with `crux 1;` opt into the in-progress v1 checker. `crux test` currently supports v1 sources only: it checks test provider coverage and runs the tests against substituted mock providers. `crux run` for v1 currently requires `--mock`; `crux run "description"` builds and runs a v0.3 inline agent from a natural-language description.',
       },
       {
         type: 'h2',
@@ -793,8 +899,8 @@ crux test <file.cx>`,
         lang: 'text',
         text: `--mock      Force mock backend (no API key needed)
 --strict    Treat v1 unchecked-belief warnings as errors
---version   Print compiler version
---help      Print usage`,
+--version   Print compiler version (-V also works)
+--help      Print usage (-h also works)`,
       },
       {
         type: 'h2',
@@ -804,7 +910,7 @@ crux test <file.cx>`,
       {
         type: 'code',
         lang: 'bash',
-        text: `ANTHROPIC_API_KEY=sk-...  # enables real Claude backend`,
+        text: `ANTHROPIC_API_KEY=sk-...  # enables the Anthropic/Claude backend for v0.3 runs; unset falls back to mock. v1 runs currently require --mock.`,
       },
     ],
   },
@@ -828,7 +934,7 @@ crux test <file.cx>`,
 
   intent "research {topic}" {
     using search, read_url, summarize
-    budget tokens = 3000
+    budget tokens = 10000
     terminate when confidence(summary) > 0.8 or attempts > 3
 
     results: Uncertain<Result[]> = search(topic)
@@ -857,7 +963,7 @@ run Researcher."research {topic}"("quantum computing")`,
 
   intent "write and deploy config" {
     using write_file, deploy
-    budget tokens = 500
+    budget tokens = 2000
 
     transaction {
       written:  Uncertain<bool> = write_file("config.json", "data")
@@ -889,7 +995,7 @@ run DeployAgent."write and deploy config"()`,
     return deployed
   }
 }
-// ✗ Agent 'BrokenAgent' uses tool 'deploy' but 'deploy' not in capabilities`,
+// ✗ tool 'deploy' called in intent "deploy without permission" but not declared in agent's capabilities`,
       },
       {
         type: 'h2',
@@ -898,12 +1004,14 @@ run DeployAgent."write and deploy config"()`,
       },
       {
         type: 'p',
-        text: 'The v1 acceptance example in the repository is examples/v1/research.cx. It declares tools with needs effects, uses refinements and Belief<Summary>, substitutes providers in a test, and runs the intent with the mock runtime.',
+        text: 'The full v1 acceptance example in the repository is examples/v1/research.cx. This compact program shows the same pieces: a tool with needs effects, a refinement type, Belief<Summary>, a provider-substituted test, a mock run, and the bad examples described below.',
       },
       {
         type: 'code',
         lang: 'crux',
         text: `crux 1;
+
+record Summary { text: Str }
 
 tool summarize(content: Str, topic: Str) -> Summary
   from host "summarize"
@@ -945,7 +1053,7 @@ run Researcher.research("quantum computing");`,
 
   memory: {
     title: 'Memory',
-    subtitle: 'State that persists across intents.',
+    subtitle: 'Memory scopes and what currently persists.',
     anchors: ['working', 'longterm', 'episodic'],
     body: [
       {
@@ -955,7 +1063,7 @@ run Researcher.research("quantum computing");`,
       },
       {
         type: 'p',
-        text: 'Shared across intents within a single run. Variables written in one intent are restored into the next intent\'s environment automatically.',
+        text: 'Held in memory per agent for the lifetime of a single runtime process. Values written in a run or agent call are restored into the next run of that agent within the same process; nothing is persisted to disk across separate crux invocations.',
       },
       {
         type: 'code',
@@ -1015,7 +1123,7 @@ run Researcher.research("quantum computing");`,
       },
       {
         type: 'p',
-        text: 'The runtime tracks cumulative token usage per intent. When the Anthropic backend is active, token counts come from the API response. With the mock backend, counts are estimated. Exceeding the budget stops the intent with an error before further tool calls are dispatched. v1 intents also validate and enforce `budget { tokens, calls, wall }` clauses.',
+        text: 'For v0.3, the runtime tracks cumulative token usage and stops further tool calls once the budget is exceeded. When the Anthropic backend is active, token counts come from the API response. With the mock backend, each call adds a random estimate of 150–400 tokens. For v1, intents validate `budget { tokens, calls, wall }` clauses; the mock runtime enforces `tokens` and `calls` before tool dispatch by reserving 100 tokens and one call per tool call, while `wall` is parsed and syntax-checked but not enforced yet.',
       },
     ],
   },
@@ -1032,7 +1140,7 @@ run Researcher.research("quantum computing");`,
       },
       {
         type: 'p',
-        text: 'Each built-in tool has a base confidence reflecting its typical reliability:',
+        text: 'The checker assigns each built-in tool a base confidence reflecting typical reliability (the mock backend randomizes around these values and the Anthropic backend returns its own confidence):',
       },
       {
         type: 'code',
@@ -1042,6 +1150,8 @@ read_url   → 0.88
 summarize  → 0.85
 write_file → 0.99
 deploy     → 0.95
+http_get   → 0.90
+http_post  → 0.90
 classify   → 0.78
 extract    → 0.82`,
       },
@@ -1052,7 +1162,7 @@ extract    → 0.82`,
       },
       {
         type: 'p',
-        text: 'When a tool call receives an Uncertain input, its output confidence is tool_base × input_confidence. This models the compounding uncertainty of chained LLM calls.',
+        text: 'The checker models propagation multiplicatively: when a tool call receives Uncertain inputs, its static confidence is tool_base × each input confidence (and the runtime similarly multiplies the backend confidence by received input confidences). This models the compounding uncertainty of chained model calls.',
       },
       {
         type: 'h2',
@@ -1061,7 +1171,7 @@ extract    → 0.82`,
       },
       {
         type: 'p',
-        text: 'The default confidence threshold is 0.80. If a return value\'s confidence is below threshold after max attempts, the runtime escalates to human. Configurable via terminate when confidence(x) > N.',
+        text: 'The runtime display threshold is 0.80. Results below 0.80 are printed with a HUMAN REVIEW REQUIRED warning. Retry/stop behaviour is controlled by terminate when ... or attempts > N.',
       },
     ],
   },

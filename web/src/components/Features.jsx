@@ -11,22 +11,22 @@ const FEATURES = [
   {
     tag: 'types',
     title: 'Uncertain<T> and Belief<T>.',
-    body: 'v0.3 model calls return Uncertain<T>. v1 returns Belief<T>, with confidence, provenance, and refinement checks visible in the type.',
+    body: 'v0.3 model calls return Uncertain<T>. v1 returns Belief<T>, with confidence and refinement checks visible in the type.',
     example: 'summary : Belief<Summary, p=0.69>',
     exampleColor: 'amber',
   },
   {
     tag: 'concurrency',
     title: 'parallel {} and transaction {} built in.',
-    body: 'Parallel blocks run real threads. Transaction blocks snapshot env before execution and roll back on failure. Both are language primitives, not library calls.',
-    example: '⟲ transaction rolled back — deploy failed',
+    body: 'Parallel blocks run on real threads. Transaction blocks snapshot the environment and restore variable bindings if a step returns null or exceeds the budget. Both are language primitives, not library calls.',
+    example: '⟲ transaction rolled back — budget exceeded',
     exampleColor: 'blue',
   },
   {
     tag: 'backend',
     title: 'Mock or real — same .cx file.',
     body: 'v0.3 runs with a mock backend or Claude. v1 currently has a mock runtime for acceptance examples; system providers are still planned.',
-    example: 'backend: anthropic (claude-3-5-sonnet)',
+    example: 'backend: mock  (or anthropic with a key)',
     exampleColor: 'green',
   },
 ]

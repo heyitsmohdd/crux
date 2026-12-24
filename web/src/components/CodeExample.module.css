@@ -74,6 +74,7 @@
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   overflow: hidden;
+  min-width: 0;
 }
 
 .codeHeader {

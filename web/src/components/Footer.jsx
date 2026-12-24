@@ -68,7 +68,14 @@ export default function Footer() {
 
       <div className={styles.bottom}>
         <span>©2026 Crux</span>
-        <span>MIT License</span>
+        <a
+          className={styles.licenseLink}
+          href="https://github.com/heyitsmohdd/crux/blob/main/LICENSE"
+          target="_blank"
+          rel="noreferrer"
+        >
+          MIT License
+        </a>
       </div>
     </footer>
   )

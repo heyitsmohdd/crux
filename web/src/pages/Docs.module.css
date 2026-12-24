@@ -4,6 +4,10 @@
   min-height: 100vh;
 }
 
+.mobileHeader {
+  display: none;
+}
+
 /* ── left sidebar ── */
 
 .sidebar {
@@ -110,12 +114,14 @@
   margin-top: 20px;
   padding-top: 24px;
   border-top: 1px solid var(--border-subtle);
+  scroll-margin-top: 72px;
 }
 
 .codeBlock {
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   overflow: hidden;
+  min-width: 0;
 }
 
 .codeHeader {
@@ -219,18 +225,116 @@
 
 @media (max-width: 960px) {
   .layout {
-    grid-template-columns: 200px 1fr;
+    grid-template-columns: 200px minmax(0, 1fr);
   }
   .toc {
     display: none;
+  }
+  .main {
+    padding: 36px 32px;
+    max-width: none;
+    min-width: 0;
+    border-right: none;
   }
 }
 
 @media (max-width: 640px) {
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .sidebar {
     display: none;
+  }
+  .mobileHeader {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(17, 17, 17, 0.96);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mobileBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 48px;
+    padding: 0 16px;
+  }
+  .mobileLogo {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .mobileMenuBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    background: none;
+    color: var(--text);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .mobileMenuBtn:hover {
+    background: var(--bg-elevated);
+    border-color: #444;
+  }
+  .mobileNav {
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 0 12px;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+  .mobileGroup {
+    display: flex;
+    flex-direction: column;
+  }
+  .mobileGroupLabel {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-dim);
+    padding: 10px 16px 4px;
+  }
+  .mobileLink {
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 8px 16px;
+    border-left: 2px solid transparent;
+    transition: color 0.12s, background 0.12s;
+  }
+  .mobileLink:hover {
+    color: var(--text);
+    background: var(--bg-elevated);
+  }
+  .activeMobileLink {
+    color: var(--text);
+    font-weight: 600;
+    border-left-color: var(--text);
+    background: var(--bg-elevated);
+  }
+  .main {
+    padding: 28px 18px 48px;
+  }
+  .title {
+    font-size: 28px;
+    letter-spacing: -1px;
+  }
+  .subtitle {
+    margin-bottom: 28px;
+  }
+  .para {
+    overflow-wrap: anywhere;
+  }
+  .pre {
+    font-size: 11.5px;
+  }
+  .codeLine {
+    padding: 0 12px;
   }
 }

@@ -7,7 +7,7 @@ const CODE = `agent Researcher capabilities[search, read_url, summarize] {
 
   intent "research {topic}" {
     using search, read_url, summarize
-    budget tokens = 3000
+    budget tokens = 10000
     terminate when confidence(summary) > 0.8 or attempts > 3
 
     results: Uncertain<Result[]> = search(topic)
@@ -26,7 +26,7 @@ const CODE = `agent Researcher capabilities[search, read_url, summarize] {
 run Researcher."research {topic}"("quantum computing")`
 
 const TOKEN_RULES = [
-  { regex: /\b(agent|intent|using|budget|terminate|when|or|parallel|transaction|memory|working|longterm|run|return)\b/g, cls: 'kw' },
+  { regex: /\b(agent|capabilities|intent|using|budget|terminate|when|or|parallel|transaction|memory|working|longterm|episodic|run|return)\b/g, cls: 'kw' },
   { regex: /\bUncertain<[^>]+>/g, cls: 'type' },
   { regex: /\b(search|read_url|summarize|write_file|deploy|confidence|attempts)\b/g, cls: 'fn' },
   { regex: /"[^"]*"/g, cls: 'str' },

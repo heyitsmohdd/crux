@@ -16,7 +16,7 @@ export default function Hero() {
 
         <p className={styles.sub}>
           Compile-time capability checking. Probabilistic types.<br />
-          Bad agents never start — the checker catches them first.
+          Bad agents are caught before they run.
         </p>
 
         <InstallTabs />

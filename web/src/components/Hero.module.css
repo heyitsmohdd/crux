@@ -45,3 +45,14 @@
   max-width: 520px;
   text-align: center;
 }
+
+@media (max-width: 420px) {
+  .hero {
+    padding: 72px 20px 56px;
+  }
+
+  .headline {
+    font-size: 34px;
+    letter-spacing: -1.5px;
+  }
+}
