@@ -310,7 +310,7 @@ fn run_without_main_is_rejected() {
 #[test]
 fn examples_check_and_run() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("examples");
-    for name in ["hello.cx", "enums.cx", "structs.cx", "lists.cx", "tests.cx"] {
+    for name in ["hello.cx", "enums.cx", "structs.cx", "lists.cx", "tests.cx", "results.cx"] {
         let path = examples.join(name);
         let o = crux(&["check", path.to_str().unwrap()]);
         assert_ok(&o, &format!("check example {}", name));
@@ -323,6 +323,15 @@ fn examples_check_and_run() {
     let tests = examples.join("tests.cx");
     let o = crux(&["test", tests.to_str().unwrap()]);
     assert_ok(&o, "test examples/tests.cx");
+
+    let results = examples.join("results.cx");
+    let o = crux(&["run", results.to_str().unwrap()]);
+    assert_ok(&o, "run examples/results.cx");
+    let out = stdout(&o);
+    assert!(out.contains("find some:1 none"), "stdout: {}", out);
+    assert!(out.contains("propagate Some(2) None"), "stdout: {}", out);
+    assert!(out.contains("div ok:110 err:division by zero ok:125"), "stdout: {}", out);
+    assert!(out.contains("equality true true"), "stdout: {}", out);
 }
 
 #[test]

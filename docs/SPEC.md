@@ -37,7 +37,7 @@ with `E_RESERVED_IDENT`.
 ### Operators and punctuation ✅
 
 ```
-+  -  *  /  %  ==  !=  <  <=  >  >=  &&  ||  !  =
++  -  *  /  %  ==  !=  <  <=  >  >=  &&  ||  !  =  ?
 (  )  {  }  [  ]  ,  :  ;  .  =>  ->
 ```
 
@@ -50,12 +50,14 @@ Implemented ✅:
 - `Bool` — boolean
 - `String` — UTF-8 text
 - `List<T>` — growable list (`[]T` in Go)
+- `Option<T>` — optional value: `Some(T)` or `None`
+- `Result<T, E>` — success `Ok(T)` or failure `Err(E)`
 - `Unit` — internal type of functions with no return arrow and of
   statements/builtins that produce no useful value; it cannot be written in type
   positions
 - Named `struct` and `enum` types
 
-Planned 🚧: `Map<K, V>`, `Option<T>`, `Result<T, E>`.
+Planned 🚧: `Map<K, V>`.
 
 There is no implicit numeric conversion. Write `1.0` for a `Float`.
 
@@ -64,7 +66,8 @@ There is no implicit numeric conversion. Write `1.0` for a `Float`.
 All top-level declarations are module-visible; there is no `pub` in 0.1.
 
 - Top-level names (functions, structs, enums) must be unique (`E_NAME`), and
-  may not use `_` or a builtin name.
+  may not use `_`, a builtin name, or a constructor name (`Some`, `None`, `Ok`,
+  `Err`).
 - Test names must be unique (`E_NAME`); duplicate enum variant names are
   `E_NAME`; duplicate struct field declarations are `E_TYPE`.
 - `_` cannot be used as a declaration, parameter, local, or pattern payload
@@ -72,10 +75,11 @@ All top-level declarations are module-visible; there is no `pub` in 0.1.
 - **No shadowing:** within one function, a local name may not reuse the name of
   a parameter or any other local in an enclosing or sibling block, loop
   variable, or pattern binding (`E_NAME`). Locals also may not collide with
-  top-level declarations or builtins.
+  top-level declarations, builtins, or constructors.
 - Value types with direct recursion (for example `struct A { b: B }` with
   `struct B { a: A }`) are rejected with `E_TYPE`. Recursion through
-  `List<...>` is allowed.
+  `List<...>` is allowed; recursion through `Option<...>` or `Result<...>` is
+  rejected because those are stored by value.
 
 ### Functions
 
@@ -137,6 +141,69 @@ enum Shape {
   generated Go uses `reflect.DeepEqual`). Struct and list equality is not
   supported. Generic enums are planned 🚧.
 
+### Option and Result
+
+```crux
+fn find(xs: List<Int>, target: Int) -> Option<Int> {
+    for i, x in xs {
+        if x == target {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn checked_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        Err("division by zero")
+    } else {
+        Ok(a / b)
+    }
+}
+```
+
+- `Option<T>` is constructed with `Some(value)` or `None`.
+- `Result<T, E>` is constructed with `Ok(value)` or `Err(error)`.
+- Constructors are global names and are reserved; they cannot be declared or
+  rebound. `Some`, `Ok`, and `Err` must be called with exactly one argument
+  (`E_CALL` otherwise); `None` is a value and is not callable.
+- `Some(x)` infers `Option<T>` from `x`. `None` needs an expected
+  `Option<T>` (for example from a `let` annotation, parameter, return type, or
+  match arm); otherwise it reports `E_INFER`.
+- `Ok(x)` and `Err(e)` need an expected `Result<T, E>` so the other type
+  argument is known; otherwise they report `E_INFER`.
+- `Option` and `Result` support `==`/`!=` when both operands have the same type,
+  comparing payloads deeply (generated Go uses `reflect.DeepEqual`). Ordering
+  and arithmetic are not supported.
+- `println`, `print`, `eprintln`, and `str` render them as `Some(x)`, `None`,
+  `Ok(x)`, and `Err(e)`.
+
+### `?` propagation
+
+`?` is a postfix operator on an `Option<T>` or `Result<T, E>` expression:
+
+```crux
+fn first_plus_one(xs: List<Int>) -> Option<Int> {
+    let index = find(xs, 20)?;
+    Some(index + 1)
+}
+
+fn div_chain(a: Int, b: Int) -> Result<Int, String> {
+    let quotient = checked_div(a, b)?;
+    let halved = checked_div(quotient, 2)?;
+    Ok(halved + 100)
+}
+```
+
+- On `Option<T>`, `?` evaluates to `T` for `Some(v)` and early-returns `None`
+  for `None`. The enclosing function must return `Option<...>` (`E_TYPE`
+  otherwise).
+- On `Result<T, E>`, `?` evaluates to `T` for `Ok(v)` and early-returns
+  `Err(e)` for `Err(e)`. The enclosing function must return `Result<..., E>`
+  with the same error type `E` (`E_TYPE` otherwise).
+- `?` on any other type is `E_TYPE`. Because `main` and tests return Unit, `?`
+  cannot be used there directly.
+
 ### Tests ✅
 
 ```crux
@@ -177,7 +244,7 @@ Precedence, lowest to highest:
 6. `+ -`
 7. `* / %`
 8. Unary `! -`
-9. Postfix: call `f(args)`, field `e.name`, index `e[i]`
+9. Postfix: call `f(args)`, field `e.name`, index `e[i]`, try `e?`
 10. Primary: literals, identifiers, `(expr)`, list literal `[a, b]`,
     struct literal, `if` expression, `match` expression, block expression
 
@@ -187,7 +254,8 @@ Rules:
 - Arithmetic `+ - * / %` require both operands the same numeric type; `%` is
   `Int` only; `+` also concatenates `String`.
 - Ordering comparisons work on `Int`, `Float`, `String` (same type).
-- `==`/`!=` work on matching `Int`, `Float`, `Bool`, `String`, or enum values.
+- `==`/`!=` work on matching `Int`, `Float`, `Bool`, `String`, enum, `Option`,
+  or `Result` values.
 - Unary `!` requires `Bool`; unary `-` requires numeric.
 - `if` used as an expression requires `else`; both branches must have a
   compatible type. `if` without `else` is Unit.
@@ -217,9 +285,15 @@ match shape {
   - integer, string, or boolean literal
   - `Enum.Variant` / `Enum.Variant(p1, p2, ...)` — variant pattern; payload
     subpatterns in 0.1 may only be `_` or a binding name
+  - `Some(p)` / `None` — `Option` patterns
+  - `Ok(p)` / `Err(p)` — `Result` patterns
+  - Payload subpatterns for `Some`, `Ok`, and `Err` may only be `_` or a
+    binding name
 - A catch-all (`_` or binding) must be the last arm (`E_MATCH_ORDER`).
 - Exhaustiveness:
   - Enums require every variant covered or a catch-all.
+  - `Option` requires both `Some` and `None`, or a catch-all.
+  - `Result` requires both `Ok` and `Err`, or a catch-all.
   - `Bool` requires both `true` and `false` or a catch-all.
   - `Int`/`String` matches require a catch-all.
 - Missing cases report `E_MATCH_NOT_EXHAUSTIVE`.
@@ -240,7 +314,8 @@ match shape {
 `println`, `print`, and `eprintln` accept zero or more arguments; the other
 builtins require exactly the arity shown. Builtins must be called and cannot be
 used as values. Builtins are reserved names; user declarations and locals may
-not reuse them.
+not reuse them. `Option`/`Result` constructors (`Some`, `None`, `Ok`, `Err`) are
+also reserved names.
 
 ## 8. Diagnostic codes (current) ✅
 
@@ -256,7 +331,7 @@ not reuse them.
 | `E_MATCH` | bad pattern, duplicate binding, invalid pattern shape |
 | `E_MATCH_NOT_EXHAUSTIVE` | match does not cover all cases |
 | `E_MATCH_ORDER` | catch-all arm is not last |
-| `E_INFER` | type cannot be inferred (e.g. unannotated `[]`) |
+| `E_INFER` | type cannot be inferred (e.g. unannotated `[]`, `None`, or `Ok`/`Err` without an expected `Result`) |
 | `E_UNSUPPORTED` | reserved for valid-looking syntax not implemented in 0.1 (not emitted yet) |
 
 Checking fails fast: the compiler reports the first diagnostic it encounters.

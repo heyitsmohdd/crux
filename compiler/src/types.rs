@@ -8,6 +8,8 @@ pub enum Type {
     String,
     Unit,
     List(Box<Type>),
+    Option(Box<Type>),
+    Result(Box<Type>, Box<Type>),
     Struct(String),
     Enum(String),
 }
@@ -31,6 +33,8 @@ impl fmt::Display for Type {
             Type::String => write!(f, "String"),
             Type::Unit => write!(f, "Unit"),
             Type::List(t) => write!(f, "List<{}>", t),
+            Type::Option(t) => write!(f, "Option<{}>", t),
+            Type::Result(t, e) => write!(f, "Result<{}, {}>", t, e),
             Type::Struct(name) => write!(f, "{}", name),
             Type::Enum(name) => write!(f, "{}", name),
         }
@@ -48,6 +52,12 @@ pub const BUILTINS: &[&str] = &[
     "sleep",
 ];
 
+pub const CONSTRUCTORS: &[&str] = &["Some", "None", "Ok", "Err"];
+
 pub fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name)
+}
+
+pub fn is_constructor(name: &str) -> bool {
+    CONSTRUCTORS.contains(&name)
 }

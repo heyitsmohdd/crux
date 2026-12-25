@@ -23,8 +23,8 @@ fn main() {
 
 const TOKEN_RULES = [
   { regex: /\b(fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\b/g, cls: 'kw' },
-  { regex: /\b(Int|Float|Bool|String|List)\b/g, cls: 'type' },
-  { regex: /\b(println|print|eprintln|len|str|assert|now_ms|sleep)\b/g, cls: 'fn' },
+  { regex: /\b(Int|Float|Bool|String|List|Option|Result)\b/g, cls: 'type' },
+  { regex: /\b(Some|None|Ok|Err|println|print|eprintln|len|str|assert|now_ms|sleep)\b/g, cls: 'fn' },
   { regex: /"[^"]*"/g, cls: 'str' },
   { regex: /\/\/.*/g, cls: 'comment' },
   { regex: /\b\d+(\.\d+)?\b/g, cls: 'num' },
@@ -73,7 +73,8 @@ export default function CodeExample() {
             <p className={styles.desc}>
               Crux keeps the language small and readable while adding the
               features Go developers ask for: enums with payloads, exhaustive
-              matching, and expression-oriented control flow.
+              matching, Option/Result with ?, and expression-oriented control
+              flow.
             </p>
             <div className={styles.bullets}>
               <div className={styles.bullet}>
@@ -82,10 +83,14 @@ export default function CodeExample() {
               </div>
               <div className={styles.bullet}>
                 <span className={styles.bulletDot} style={{ color: '#60a5fa' }}>▸</span>
-                <span>Compiles to Go for GC, cross-compilation, and a standard library</span>
+                <span>Option, Result, and ? for null-safe errors without ceremony</span>
               </div>
               <div className={styles.bullet}>
                 <span className={styles.bulletDot} style={{ color: '#4ade80' }}>▸</span>
+                <span>Compiles to Go for GC, cross-compilation, and a standard library</span>
+              </div>
+              <div className={styles.bullet}>
+                <span className={styles.bulletDot} style={{ color: '#fbbf24' }}>▸</span>
                 <span>Immutable by default: let vs let mut</span>
               </div>
               <div className={styles.bullet}>

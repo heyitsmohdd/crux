@@ -8,6 +8,7 @@
     { "include": "#strings" },
     { "include": "#keywords" },
     { "include": "#types" },
+    { "include": "#constructors" },
     { "include": "#builtins" },
     { "include": "#function-calls" },
     { "include": "#numbers" },
@@ -41,7 +42,11 @@
     },
     "types": {
       "name": "support.type.crux",
-      "match": "\\b(Int|Float|Bool|String|List)\\b"
+      "match": "\\b(Int|Float|Bool|String|List|Option|Result)\\b"
+    },
+    "constructors": {
+      "name": "support.constant.crux",
+      "match": "\\b(Some|None|Ok|Err)\\b"
     },
     "builtins": {
       "name": "support.function.builtin.crux",
@@ -59,7 +64,7 @@
       "patterns": [
         {
           "name": "keyword.operator.crux",
-          "match": "==|!=|<=|>=|&&|\\|\\||=>|->|[+\\-*/%<>=!]"
+          "match": "==|!=|<=|>=|&&|\\|\\||=>|->|[+\\-*/%<>=!?]"
         },
         {
           "name": "punctuation.separator.crux",
