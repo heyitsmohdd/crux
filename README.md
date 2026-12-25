@@ -87,6 +87,40 @@ fn main() {
 need an expected type when their type arguments cannot be inferred from context
 (`E_INFER`).
 
+### Modules and imports
+
+Projects can be split across multiple `.cx` files. Imports resolve relative to
+the importing file, and every top-level declaration in a module is exported.
+
+```crux
+// math.cx
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+```
+
+```crux
+// main.cx
+import "math"
+import m "math.cx"   // optional alias
+
+fn main() {
+    let p = math.Point { x: 2, y: 3 };
+    println(m.add(p.x, p.y));
+}
+```
+
+Imported declarations are accessed through the module alias (`math.Point`,
+`math.add`), with `.cx` optional in the import path. Import cycles, missing
+files, duplicate aliases, and alias/top-level collisions report `E_IMPORT`.
+`crux test` also runs tests from imported modules. See
+[`examples/modules/`](examples/modules) for a runnable example.
+
 ## Build and run
 
 The compiler is a zero-dependency Rust crate. Running, building, and testing
@@ -102,8 +136,10 @@ cargo build --release
 ./target/release/crux check ../examples/hello.cx
 ./target/release/crux run ../examples/enums.cx
 ./target/release/crux run ../examples/results.cx
+./target/release/crux run ../examples/modules/main.cx
 ./target/release/crux build ../examples/hello.cx -o ./hello
 ./target/release/crux test ../examples/tests.cx
+./target/release/crux test ../examples/modules/main.cx
 
 # Compiler tests (unit + end-to-end)
 cargo test --release
@@ -140,11 +176,12 @@ stderr and use `file:line:col` with a caret snippet.
 - Builtins: `println`, `print`, `eprintln`, `len`, `str`, `assert`, `now_ms`,
   `sleep`
 - Inline `test "name" { ... }` blocks run with `crux test`
-- Single-file compilation with coded diagnostics and JSON output
+- Multi-file projects with file-relative `import` declarations, optional
+  aliases, recursive loading, cycle detection, and per-file diagnostics
+- Coded diagnostics with JSON output
 
 ### Known limitations
 
-- Single file per compilation; no imports or modules yet
 - No maps, string interpolation, methods, closures, or user-defined generics yet
 - `Some`, `None`, `Ok`, and `Err` are reserved constructor names; `None` needs
   an expected `Option<T>`, and `Ok`/`Err` need an expected `Result<T, E>` when
@@ -153,7 +190,10 @@ stderr and use `file:line:col` with a caret snippet.
   generator yet
 - No built-in HTTP, JSON, or SQLite libraries yet
 - Local variables cannot shadow other locals, parameters, builtins, constructors,
-  or top-level declarations
+  top-level declarations, or import aliases
+- Every top-level declaration in an imported module is exported; there is no
+  `pub` or private declaration syntax yet, and imported imports are not
+  re-exported
 - Struct fields are immutable (assignment is only allowed to `let mut` locals)
 - `enum`, `Option`, and `Result` equality uses deep structural comparison;
   struct/list equality is not supported
@@ -165,7 +205,7 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the complete syntax and semantics, and
 
 ```
 compiler/           Rust compiler and CLI (zero external dependencies)
-  src/              lexer, parser, checker, Go codegen, diagnostics, CLI
+  src/              lexer, parser, module loader, checker, Go codegen, diagnostics, CLI
   tests/            end-to-end CLI tests
 examples/           sample .cx programs
 docs/SPEC.md        language specification for the implemented 0.1 subset

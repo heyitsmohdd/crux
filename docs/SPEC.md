@@ -9,7 +9,9 @@ Legend: ✅ implemented in the current vertical slice. 🚧 planned next.
 
 - Extension: `.cx`
 - Encoding: UTF-8.
-- Single file per compilation in 0.1 ✅. Modules/multi-file projects are planned 🚧.
+- Multi-file projects ✅: an entry file may `import` sibling or nested `.cx`
+  files (see §4). All commands (`check`, `run`, `build`, `test`) load the entry
+  file's full import graph.
 - Comments:
   - Line comments start with `//` (including `///`) ✅.
   - Block comments `/* ... */` are non-nesting ✅.
@@ -25,7 +27,7 @@ with `E_RESERVED_IDENT`.
 
 ### Keywords ✅
 
-`fn struct enum let mut if else while for in return match test true false`
+`import fn struct enum let mut if else while for in return match test true false`
 
 ### Literals ✅
 
@@ -63,11 +65,14 @@ There is no implicit numeric conversion. Write `1.0` for a `Float`.
 
 ## 4. Declarations ✅
 
-All top-level declarations are module-visible; there is no `pub` in 0.1.
+All top-level declarations are exported from their module; there is no `pub`
+in 0.1.
 
-- Top-level names (functions, structs, enums) must be unique (`E_NAME`), and
-  may not use `_`, a builtin name, or a constructor name (`Some`, `None`, `Ok`,
-  `Err`).
+- Top-level names (functions, structs, enums) must be unique within a module
+  (`E_NAME`), and may not use `_`, a builtin name, or a constructor name
+  (`Some`, `None`, `Ok`, `Err`).
+- Import aliases must be unique within a module and may not collide with a
+  top-level declaration or another alias (`E_IMPORT`).
 - Test names must be unique (`E_NAME`); duplicate enum variant names are
   `E_NAME`; duplicate struct field declarations are `E_TYPE`.
 - `_` cannot be used as a declaration, parameter, local, or pattern payload
@@ -75,11 +80,53 @@ All top-level declarations are module-visible; there is no `pub` in 0.1.
 - **No shadowing:** within one function, a local name may not reuse the name of
   a parameter or any other local in an enclosing or sibling block, loop
   variable, or pattern binding (`E_NAME`). Locals also may not collide with
-  top-level declarations, builtins, or constructors.
+  top-level declarations, builtins, constructors, or import aliases.
 - Value types with direct recursion (for example `struct A { b: B }` with
   `struct B { a: A }`) are rejected with `E_TYPE`. Recursion through
   `List<...>` is allowed; recursion through `Option<...>` or `Result<...>` is
   rejected because those are stored by value.
+
+### Imports and modules ✅
+
+```crux
+import "math"         // default alias: math
+import m "util/math.cx"  // explicit alias
+
+fn main() {
+    let p = math.Point { x: 2, y: 3 };
+    println(m.add(p.x, p.y));
+}
+```
+
+- Syntax: `import "path"` or `import alias "path"`, with an optional trailing
+  `;`. Paths are resolved relative to the directory of the importing file.
+  The `.cx` extension is optional (`import "math"` loads `math.cx`; both
+  `"math.cx"` and subdirectory paths like `"util/math"` work).
+- The default alias is derived from the target file's stem, sanitized to a
+  valid identifier (`-` and other non-identifier characters become `_`;
+  reserved words, builtins, and constructors get an `m_` prefix).
+- Every top-level `fn`, `struct`, and `enum` in an imported file is exported
+  and accessed with the alias: `math.add(...)`, `math.Point { ... }`,
+  `math.Shape.Circle(...)`, qualified types (`fn f(p: math.Point)`), and
+  qualified patterns (`math.Shape.Circle(r)`).
+- Imports are private to the file that declares them: an imported file loads
+  its own imports, but the importer cannot access them through the imported
+  alias. An imported module also cannot see declarations from the importer:
+  every name it uses must be its own declaration, a direct import, or a local.
+  Modules may import each other in a DAG; cycles report `E_IMPORT`.
+- Modules are deduplicated by canonical path, so importing the same file via
+  different relative paths loads it once. Duplicate stems in different
+  directories receive distinct internal prefixes.
+- Missing or unreadable imports, import cycles, duplicate aliases, and
+  alias/top-level collisions report `E_IMPORT` with the importing file's
+  location. Unknown modules (`m.nope`) and unknown members report `E_NAME`;
+  using a module as a value is `E_NAME`; using a function as a type is
+  `E_TYPE`.
+- Local bindings may not shadow import aliases (`E_NAME`).
+- `crux test` runs tests from all loaded modules; tests from imported modules
+  are prefixed with the module name in the test runner.
+- Diagnostics and `assert` failure locations carry the correct file path for
+  imported files, including `--json` output.
 
 ### Functions
 
@@ -212,9 +259,10 @@ test "addition works" {
 }
 ```
 
-`crux test file.cx` compiles tests to Go tests and runs `go test -v`. Test
-bodies have type Unit (they are checked like Unit-returning functions). A file
-with tests does not need a `main` function for `crux test`.
+`crux test file.cx` compiles tests to Go tests and runs `go test -v`, including
+tests from imported modules. Test bodies have type Unit (they are checked like
+Unit-returning functions). A file with tests does not need a `main` function for
+`crux test`.
 
 ## 5. Statements ✅
 
@@ -324,7 +372,8 @@ also reserved names.
 | `E_LEX` | invalid character, malformed number/string, unterminated string/comment |
 | `E_RESERVED_IDENT` | identifier starts with `__` |
 | `E_SYNTAX` | parse error |
-| `E_NAME` | unknown name, duplicate declaration, duplicate local |
+| `E_IMPORT` | missing/unreadable import, import cycle, bad/duplicate alias, alias collision, unresolved import |
+| `E_NAME` | unknown name, duplicate declaration, duplicate local, unknown module/member |
 | `E_TYPE` | type mismatch, bad operator/field/index/argument, bad return |
 | `E_MUT` | assignment to immutable or non-local target |
 | `E_CALL` | call target is not callable / wrong arity |
@@ -363,6 +412,12 @@ stdout (`[]` when clean); pretty diagnostics go to stderr.
 Identifiers colliding with Go keywords/predeclared names are escaped with a
 reserved prefix (`__cx_id_...`). User identifiers may not start with `__`, so
 generated helpers/imports/temps (`__cx_...`) cannot collide.
+
+Multi-file projects are flattened into one checked `Program` after module
+loading: entry-file declarations keep their unqualified names, while
+declarations from imported modules are canonicalized as `module.Name` and
+lowered to Go identifiers like `__cx_mod_<module>__<Name>`. Assert locations
+(`file:line`) are recorded per source file.
 
 ## 10. CLI surface ✅
 

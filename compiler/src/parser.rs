@@ -83,16 +83,49 @@ impl Parser {
 
     fn parse_item(&mut self) -> Result<Item, Diagnostic> {
         match &self.peek().kind {
+            TokenKind::Import => self.parse_import(),
             TokenKind::Fn => self.parse_fn(),
             TokenKind::Struct => self.parse_struct(),
             TokenKind::Enum => self.parse_enum(),
             TokenKind::Test => self.parse_test(),
             _ => Err(Diagnostic::new(
                 "E_SYNTAX",
-                "expected top-level declaration (`fn`, `struct`, `enum`, or `test`)",
+                "expected top-level declaration (`import`, `fn`, `struct`, `enum`, or `test`)",
                 self.peek_span(),
             )),
         }
+    }
+
+    fn parse_import(&mut self) -> Result<Item, Diagnostic> {
+        let start = self.advance().span;
+        let mut alias = None;
+        if let TokenKind::Ident(_) = &self.peek().kind {
+            alias = Some(self.expect_ident("import alias")?);
+        }
+        let (path, path_span) = match &self.peek().kind {
+            TokenKind::Str(s) => {
+                let s = s.clone();
+                let span = self.advance().span;
+                (s, span)
+            }
+            _ => {
+                return Err(Diagnostic::new(
+                    "E_SYNTAX",
+                    "expected a quoted import path",
+                    self.peek_span(),
+                ));
+            }
+        };
+        let mut span = start.join(path_span);
+        if self.at(&TokenKind::Semi) {
+            span = span.join(self.advance().span);
+        }
+        Ok(Item::Import(ImportDecl {
+            alias,
+            path,
+            path_span,
+            span,
+        }))
     }
 
     fn parse_fn(&mut self) -> Result<Item, Diagnostic> {
@@ -138,6 +171,7 @@ impl Parser {
             ret,
             body,
             span,
+            reserved_names: Vec::new(),
         }))
     }
 
@@ -242,11 +276,18 @@ impl Parser {
             name_span,
             body,
             span,
+            reserved_names: Vec::new(),
         }))
     }
 
     fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic> {
-        let (name, name_span) = self.expect_ident("type name")?;
+        let (mut name, mut name_span) = self.expect_ident("type name")?;
+        if self.at(&TokenKind::Dot) {
+            self.advance();
+            let (member, member_span) = self.expect_ident("type name")?;
+            name = format!("{}.{}", name, member);
+            name_span = name_span.join(member_span);
+        }
         if name == "List" && self.at(&TokenKind::Lt) {
             self.advance();
             let inner = self.parse_type()?;
@@ -613,6 +654,14 @@ impl Parser {
             } else if self.at(&TokenKind::Dot) {
                 self.advance();
                 let (name, name_span) = self.expect_ident("field or variant name")?;
+                if allow_struct && self.at(&TokenKind::LBrace) {
+                    if let ExprKind::Var(module) = &expr.kind {
+                        let full_name = format!("{}.{}", module, name);
+                        let full_name_span = expr.span.join(name_span);
+                        expr = self.parse_struct_lit_fields(full_name, full_name_span, expr.span)?;
+                        continue;
+                    }
+                }
                 let span = expr.span.join(name_span);
                 expr = self.mk(
                     ExprKind::Field {
@@ -674,29 +723,7 @@ impl Parser {
                 let name = name.clone();
                 let span = self.advance().span;
                 if allow_struct && self.at(&TokenKind::LBrace) {
-                    self.advance();
-                    let mut fields = Vec::new();
-                    while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) {
-                        let (fname, fspan) = self.expect_ident("field name")?;
-                        self.expect(TokenKind::Colon, "`:` after field name")?;
-                        let value = self.parse_expr(true)?;
-                        fields.push((fname, fspan, value));
-                        if self.at(&TokenKind::Comma) {
-                            self.advance();
-                        } else {
-                            break;
-                        }
-                    }
-                    let end = self.expect(TokenKind::RBrace, "`}`")?;
-                    let full = span.join(end.span);
-                    Ok(self.mk(
-                        ExprKind::StructLit {
-                            name,
-                            name_span: span,
-                            fields,
-                        },
-                        full,
-                    ))
+                    self.parse_struct_lit_fields(name, span, span)
                 } else {
                     Ok(self.mk(ExprKind::Var(name), span))
                 }
@@ -742,6 +769,37 @@ impl Parser {
                 self.peek_span(),
             )),
         }
+    }
+
+    fn parse_struct_lit_fields(
+        &mut self,
+        name: String,
+        name_span: Span,
+        start: Span,
+    ) -> Result<Expr, Diagnostic> {
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        while !self.at(&TokenKind::RBrace) && !self.at(&TokenKind::Eof) {
+            let (fname, fspan) = self.expect_ident("field name")?;
+            self.expect(TokenKind::Colon, "`:` after field name")?;
+            let value = self.parse_expr(true)?;
+            fields.push((fname, fspan, value));
+            if self.at(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        let end = self.expect(TokenKind::RBrace, "`}`")?;
+        let full = start.join(end.span);
+        Ok(self.mk(
+            ExprKind::StructLit {
+                name,
+                name_span,
+                fields,
+            },
+            full,
+        ))
     }
 
     fn parse_if_after_keyword(&mut self, start: Span) -> Result<Expr, Diagnostic> {
@@ -916,7 +974,20 @@ impl Parser {
                 }
                 if self.at(&TokenKind::Dot) {
                     self.advance();
-                    let (variant, variant_span) = self.expect_ident("variant name")?;
+                    let (second, second_span) = self.expect_ident("variant name")?;
+                    let (enum_name, enum_span, variant, variant_span) =
+                        if self.at(&TokenKind::Dot) {
+                            self.advance();
+                            let (third, third_span) = self.expect_ident("variant name")?;
+                            (
+                                format!("{}.{}", name, second),
+                                span.join(second_span),
+                                third,
+                                third_span,
+                            )
+                        } else {
+                            (name, span, second, second_span)
+                        };
                     let mut args = Vec::new();
                     let mut end = variant_span;
                     if self.at(&TokenKind::LParen) {
@@ -938,8 +1009,8 @@ impl Parser {
                     }
                     Ok(Pattern {
                         kind: PatternKind::Variant {
-                            enum_name: name,
-                            enum_span: span,
+                            enum_name,
+                            enum_span,
                             variant,
                             variant_span,
                             args,

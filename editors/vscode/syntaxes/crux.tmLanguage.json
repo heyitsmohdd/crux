@@ -38,7 +38,7 @@
     },
     "keywords": {
       "name": "keyword.control.crux",
-      "match": "\\b(fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\\b"
+      "match": "\\b(import|fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\\b"
     },
     "types": {
       "name": "support.type.crux",

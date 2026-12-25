@@ -308,6 +308,179 @@ fn run_without_main_is_rejected() {
 }
 
 #[test]
+fn multi_file_imports_run_build_and_test() {
+    let dir = TempDir::new("modules");
+    dir.file(
+        "util/math.cx",
+        r#"
+struct Point { x: Int, y: Int }
+enum Shape { Circle(Int), Rect(Int, Int), Empty }
+fn add(a: Int, b: Int) -> Int { a + b }
+fn area(shape: Shape) -> Int {
+    match shape {
+        Shape.Circle(r) => 3 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Empty => 0,
+    }
+}
+fn checked_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 { Err("zero") } else { Ok(a / b) }
+}
+test "module add" { assert(add(2, 3) == 5); }
+"#,
+    );
+    dir.file(
+        "util/extra.cx",
+        r#"
+import m "../util/math"
+fn sum_point(p: m.Point) -> Int { m.add(p.x, p.y) }
+fn describe(shape: m.Shape) -> String {
+    match shape {
+        m.Shape.Circle(r) => "circle:" + str(r),
+        m.Shape.Rect(w, h) => "rect:" + str(w) + "x" + str(h),
+        m.Shape.Empty => "empty",
+    }
+}
+"#,
+    );
+    let main = dir.file(
+        "main.cx",
+        r#"
+import "util/math"
+import extra "util/extra"
+
+fn main() {
+    let p = math.Point { x: 2, y: 3 };
+    let shape = math.Shape.Rect(4, 5);
+    println("point", extra.sum_point(p), math.add(10, 1));
+    println("shape", math.area(shape), extra.describe(shape), extra.describe(math.Shape.Circle(2)));
+    let ok: Result<Int, String> = math.checked_div(10, 2);
+    let err: Result<Int, String> = math.checked_div(10, 0);
+    println("result", ok, err);
+}
+"#,
+    );
+    let f = main.to_str().unwrap();
+
+    let o = crux(&["check", f]);
+    assert_ok(&o, "check modules");
+    assert!(stdout(&o).starts_with("ok: "), "stdout: {}", stdout(&o));
+
+    let o = crux(&["run", f]);
+    assert_ok(&o, "run modules");
+    let out = stdout(&o);
+    assert!(out.contains("point 5 11"), "stdout: {}", out);
+    assert!(out.contains("shape 20 rect:4x5 circle:2"), "stdout: {}", out);
+    assert!(out.contains("result Ok(5) Err(zero)"), "stdout: {}", out);
+
+    let o = crux(&["test", f]);
+    assert_ok(&o, "test modules");
+    assert!(stdout(&o).contains("PASS"), "stdout: {}", stdout(&o));
+
+    let bin = dir.path.join("app");
+    let o = crux(&["build", f, "-o", bin.to_str().unwrap()]);
+    assert_ok(&o, "build modules");
+    let out = Command::new(&bin).output().unwrap();
+    assert_ok(&out, "run built module binary");
+    assert!(stdout(&out).contains("point 5 11"), "stdout: {}", stdout(&out));
+}
+
+#[test]
+fn import_errors_have_codes_and_locations() {
+    let dir = TempDir::new("import-errors");
+    dir.file("a.cx", "fn a() -> Int { 1 }\n");
+    dir.file("b.cx", "import \"a\"\nfn b() -> Int { 2 }\n");
+    let c = dir.file("c.cx", "import \"d\"\nfn c() -> Int { 1 }\n");
+    dir.file("d.cx", "import \"c\"\nfn d() -> Int { 2 }\n");
+    let o = crux(&["check", c.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("E_IMPORT"), "stderr: {}", err);
+    assert!(err.contains("cycle"), "stderr: {}", err);
+    // The offending import is the one in d.cx that points back to c.cx.
+    assert!(err.contains("d.cx:1"), "stderr: {}", err);
+
+    let missing = dir.file("missing.cx", "import \"nope\"\nfn main() {}\n");
+    let o = crux(&["check", missing.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("E_IMPORT"), "stderr: {}", err);
+    assert!(err.contains("nope"), "stderr: {}", err);
+
+    let dup = dir.file(
+        "dup.cx",
+        "import x \"a\"\nimport x \"b\"\nfn main() {}\n",
+    );
+    let o = crux(&["check", dup.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("duplicate import alias"), "stderr: {}", stderr(&o));
+
+    let bad_member = dir.file(
+        "bad_member.cx",
+        "import \"a\"\nfn main() { println(a.nope()); }\n",
+    );
+    let o = crux(&["check", bad_member.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("E_NAME"), "stderr: {}", err);
+    assert!(err.contains("no declaration `nope`"), "stderr: {}", err);
+
+    let shadow = dir.file(
+        "shadow.cx",
+        "import \"a\"\nfn main() { let a = 1; println(a); }\n",
+    );
+    let o = crux(&["check", shadow.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("E_NAME"), "stderr: {}", stderr(&o));
+
+    let json = dir.file(
+        "json.cx",
+        "import \"a\"\nfn main() { println(a.missing); }\n",
+    );
+    let o = crux(&["check", json.to_str().unwrap(), "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    let out = stdout(&o);
+    assert!(out.contains("\"code\":\"E_NAME\""), "stdout: {}", out);
+    assert!(out.contains("json.cx"), "stdout: {}", out);
+    assert!(out.contains("\"line\":2"), "stdout: {}", out);
+
+    // Imported modules cannot see declarations from the importer.
+    dir.file("leak.cx", "fn leak() -> Int { entry_helper() }\n");
+    let leak_main = dir.file(
+        "leak_main.cx",
+        "import \"leak\"\nfn entry_helper() -> Int { 1 }\nfn main() { println(leak.leak()); }\n",
+    );
+    let o = crux(&["check", leak_main.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("E_NAME"), "stderr: {}", err);
+    assert!(err.contains("leak.cx:1"), "stderr: {}", err);
+
+    dir.file("type_leak.cx", "fn use_it(p: EntryType) -> Int { p.x }\n");
+    let type_leak_main = dir.file(
+        "type_leak_main.cx",
+        "import \"type_leak\"\nstruct EntryType { x: Int }\nfn main() { println(type_leak.use_it(EntryType { x: 1 })); }\n",
+    );
+    let o = crux(&["check", type_leak_main.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = stderr(&o);
+    assert!(err.contains("E_NAME"), "stderr: {}", err);
+    assert!(err.contains("type_leak.cx:1"), "stderr: {}", err);
+}
+
+#[test]
+fn assert_failure_reports_imported_file_location() {
+    let dir = TempDir::new("module-assert");
+    dir.file("lib.cx", "fn boom() {\n    assert(1 == 2);\n}\n");
+    let main = dir.file("main.cx", "import \"lib\"\nfn main() { lib.boom(); }\n");
+    let o = crux(&["run", main.to_str().unwrap()]);
+    assert!(!o.status.success());
+    let err = stderr(&o);
+    assert!(err.contains("lib.cx:2"), "stderr: {}", err);
+    assert!(err.contains("assertion failed"), "stderr: {}", err);
+}
+
+#[test]
 fn examples_check_and_run() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("examples");
     for name in ["hello.cx", "enums.cx", "structs.cx", "lists.cx", "tests.cx", "results.cx"] {
@@ -332,6 +505,18 @@ fn examples_check_and_run() {
     assert!(out.contains("propagate Some(2) None"), "stdout: {}", out);
     assert!(out.contains("div ok:110 err:division by zero ok:125"), "stdout: {}", out);
     assert!(out.contains("equality true true"), "stdout: {}", out);
+
+    let modules_main = examples.join("modules").join("main.cx");
+    let o = crux(&["check", modules_main.to_str().unwrap()]);
+    assert_ok(&o, "check examples/modules/main.cx");
+    let o = crux(&["run", modules_main.to_str().unwrap()]);
+    assert_ok(&o, "run examples/modules/main.cx");
+    let out = stdout(&o);
+    assert!(out.contains("point 5"), "stdout: {}", out);
+    assert!(out.contains("area 20 rect:4x5 circle:2"), "stdout: {}", out);
+    let o = crux(&["test", modules_main.to_str().unwrap()]);
+    assert_ok(&o, "test examples/modules/main.cx");
+    assert!(stdout(&o).contains("PASS"), "stdout: {}", stdout(&o));
 }
 
 #[test]

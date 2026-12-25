@@ -14,6 +14,7 @@ export const DOC_SECTIONS = [
       { slug: 'functions', label: 'Functions & Control Flow' },
       { slug: 'data',      label: 'Structs, Enums & Match' },
       { slug: 'options',   label: 'Option, Result & ?' },
+      { slug: 'modules',   label: 'Modules & Imports' },
       { slug: 'tests',     label: 'Tests' },
     ],
   },
@@ -50,7 +51,7 @@ export const DOC_PAGES = {
       { type: 'h2', text: 'Status', anchor: 'Status' },
       {
         type: 'p',
-        text: 'This is an early 0.1 vertical slice: single-file programs, core types, structs, enums, Option/Result with ?, match, lists, loops, functions, inline tests, and a check/run/build/test CLI. Imports, maps, closures, a formatter, an LSP, and standard libraries for HTTP/JSON/SQLite are planned. See the Status & Roadmap page for the honest current boundary.',
+        text: 'This is an early 0.1 vertical slice: core types, structs, enums, Option/Result with ?, match, lists, loops, functions, inline tests, multi-file imports/modules, and a check/run/build/test CLI. Maps, closures, a formatter, an LSP, and standard libraries for HTTP/JSON/SQLite are planned. See the Status & Roadmap page for the honest current boundary.',
       },
     ],
   },
@@ -424,6 +425,59 @@ match checked_div(9, 3) {
     ],
   },
 
+  modules: {
+    title: 'Modules & Imports',
+    subtitle: 'Split programs across files with file-relative imports.',
+    anchors: ['Importing files', 'Using imported declarations', 'Rules and errors', 'Tests in modules'],
+    body: [
+      { type: 'h2', text: 'Importing files', anchor: 'Importing files' },
+      {
+        type: 'p',
+        text: 'An entry file can import sibling or nested .cx files with import "path" or import alias "path". Paths resolve relative to the directory of the importing file, and the .cx extension is optional. The default alias is the target file stem, sanitized to an identifier (math.cx becomes math).',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `// math.cx
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}`,
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `// main.cx
+import "math"
+import m "util/math.cx"   // explicit alias, subdirectory path
+
+fn main() {
+    let p = math.Point { x: 2, y: 3 };
+    println(m.add(p.x, p.y));
+}`,
+      },
+      { type: 'h2', text: 'Using imported declarations', anchor: 'Using imported declarations' },
+      {
+        type: 'p',
+        text: 'Every top-level fn, struct, and enum in an imported module is exported. Access declarations through the alias: math.add(2, 3), math.Point { x: 1, y: 2 }, math.Shape.Circle(2). Types and patterns can be qualified too: fn area(s: math.Shape) -> Int, and math.Shape.Circle(r) => ... inside match. There is no pub syntax yet.',
+      },
+      { type: 'h2', text: 'Rules and errors', anchor: 'Rules and errors' },
+      {
+        type: 'p',
+        text: 'Imports are private to the file that declares them: an imported file can load its own imports, but the importer cannot reach them through the imported alias. An imported module also cannot see declarations from the importer; every name it uses must be its own, a direct import, or a local. Missing or unreadable files, import cycles, invalid or duplicate aliases, and alias collisions with top-level declarations report E_IMPORT with the importing file location. Unknown modules, members, and names report E_NAME; using a function as a type reports E_TYPE. Locals may not shadow import aliases. Loading is deduplicated by canonical path, and modules with the same file stem in different directories get distinct internal prefixes.',
+      },
+      { type: 'h2', text: 'Tests in modules', anchor: 'Tests in modules' },
+      {
+        type: 'p',
+        text: 'crux test loads the full import graph and runs tests from imported modules as well as the entry file; imported test names are prefixed with their module name. Diagnostics, JSON output, and assert failures report the correct file and line for imported files.',
+      },
+    ],
+  },
+
   tests: {
     title: 'Tests',
     subtitle: 'Inline test blocks compiled to Go tests.',
@@ -481,7 +535,7 @@ crux help                         Show help`,
       { type: 'h2', text: 'Diagnostics', anchor: 'Diagnostics' },
       {
         type: 'p',
-        text: 'Most errors render as error[CODE]: message with file:line:col, the source line, a caret span, and an optional help line. Diagnostic codes include E_LEX, E_RESERVED_IDENT, E_SYNTAX, E_NAME, E_TYPE, E_MUT, E_CALL, E_MATCH, E_MATCH_NOT_EXHAUSTIVE, E_MATCH_ORDER, and E_INFER. check --json prints a JSON array on stdout; pretty diagnostics go to stderr.',
+        text: 'Most errors render as error[CODE]: message with file:line:col, the source line, a caret span, and an optional help line. Diagnostic codes include E_LEX, E_RESERVED_IDENT, E_SYNTAX, E_IMPORT, E_NAME, E_TYPE, E_MUT, E_CALL, E_MATCH, E_MATCH_NOT_EXHAUSTIVE, E_MATCH_ORDER, and E_INFER. Multi-file diagnostics point at the correct file and line. check --json prints a JSON array on stdout; pretty diagnostics go to stderr.',
       },
       { type: 'h2', text: 'Program arguments', anchor: 'Program arguments' },
       {
@@ -499,7 +553,7 @@ crux help                         Show help`,
   examples: {
     title: 'Examples',
     subtitle: 'Small .cx programs to copy from.',
-    anchors: ['Enums and match', 'Structs', 'Lists', 'Option, Result, and ?', 'Tests'],
+    anchors: ['Enums and match', 'Structs', 'Lists', 'Option, Result, and ?', 'Modules', 'Tests'],
     body: [
       { type: 'h2', text: 'Enums and match', anchor: 'Enums and match' },
       {
@@ -594,6 +648,49 @@ fn main() {
     println(missing, Some(42));
 }`,
       },
+      { type: 'h2', text: 'Modules', anchor: 'Modules' },
+      {
+        type: 'p',
+        text: 'A module file, math.cx:',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `struct Point {
+    x: Int,
+    y: Int,
+}
+
+enum Shape {
+    Circle(Int),
+    Rect(Int, Int),
+    Empty,
+}
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}`,
+      },
+      {
+        type: 'p',
+        text: 'main.cx imports it relative to its own directory:',
+      },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `import "math"
+
+fn main() {
+    let p = math.Point { x: 2, y: 3 };
+    let shape = math.Shape.Rect(4, 5);
+    println("point", math.add(p.x, p.y));
+    match shape {
+        math.Shape.Circle(r) => println("circle", r),
+        math.Shape.Rect(w, h) => println("rect", w, h),
+        math.Shape.Empty => println("empty"),
+    }
+}`,
+      },
       { type: 'h2', text: 'Tests', anchor: 'Tests' },
       {
         type: 'code',
@@ -618,12 +715,12 @@ test "parity" {
       { type: 'h2', text: 'Implemented', anchor: 'Implemented' },
       {
         type: 'p',
-        text: 'Single-file Crux programs with functions, structs, enums, Option<T>, Result<T, E>, ? propagation, exhaustive match, lists, let/let mut, assignment to mutable locals, if/else, while, for loops, return, blocks, and expression-oriented control flow. Builtins: println, print, eprintln, len, str, assert, now_ms, sleep. Inline tests, coded diagnostics, JSON diagnostics, and check/run/build/test.',
+        text: 'Crux programs with functions, structs, enums, Option<T>, Result<T, E>, ? propagation, exhaustive match, lists, let/let mut, assignment to mutable locals, if/else, while, for loops, return, blocks, and expression-oriented control flow. Multi-file projects with file-relative imports, optional aliases, qualified access, cycle detection, and per-file diagnostics. Builtins: println, print, eprintln, len, str, assert, now_ms, sleep. Inline tests, coded diagnostics, JSON diagnostics, and check/run/build/test.',
       },
       { type: 'h2', text: 'Planned next', anchor: 'Planned next' },
       {
         type: 'p',
-        text: 'Imports and multi-file projects, maps, string interpolation, methods and closures, user-defined generics, a formatter, linting, crux new, watch mode, HTTP/JSON/SQLite batteries, Go package imports, an LSP, a package registry, concurrency primitives, and a browser playground.',
+        text: 'Maps, string interpolation, methods and closures, user-defined generics, a formatter, linting, crux new, watch mode, HTTP/JSON/SQLite batteries, Go package imports, an LSP, a package registry, concurrency primitives, and a browser playground.',
       },
       { type: 'h2', text: 'Not in 0.1', anchor: 'Not in 0.1' },
       {

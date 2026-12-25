@@ -4,19 +4,32 @@ use std::fmt::Write;
 pub struct Span {
     pub start: usize,
     pub end: usize,
+    /// Index into the project's source-file list. Single-file parses use 0.
+    pub file: u32,
 }
 
 impl Span {
     pub fn new(start: usize, end: usize) -> Self {
-        Span { start, end }
+        Span {
+            start,
+            end,
+            file: 0,
+        }
     }
 
     pub fn join(self, other: Span) -> Span {
         Span {
             start: self.start.min(other.start),
             end: self.end.max(other.end),
+            file: self.file,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct SourceFile {
+    pub path: String,
+    pub source: String,
 }
 
 #[derive(Clone, Debug)]

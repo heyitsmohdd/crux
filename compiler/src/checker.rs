@@ -65,6 +65,13 @@ pub fn check(program: &Program) -> Result<Checked, Diagnostic> {
 
     for item in &program.items {
         match item {
+            Item::Import(_) => {
+                return Err(Diagnostic::new(
+                    "E_IMPORT",
+                    "unresolved import; imports are resolved when loading a project",
+                    item.span(),
+                ));
+            }
             Item::Struct(s) => {
                 declare_top(&s.name, s.name_span, &mut top_names)?;
                 struct_names.insert(s.name.clone());
@@ -195,6 +202,7 @@ pub fn check(program: &Program) -> Result<Checked, Diagnostic> {
         scopes: Vec::new(),
         ret_type: Type::Unit,
         current_fn_name: String::new(),
+        reserved_names: Vec::new(),
     };
 
     for item in &program.items {
@@ -392,6 +400,7 @@ struct Checker {
     scopes: Vec<HashMap<String, Local>>,
     ret_type: Type,
     current_fn_name: String,
+    reserved_names: Vec<String>,
 }
 
 impl Checker {
@@ -399,6 +408,7 @@ impl Checker {
         let sig = self.fn_sigs.get(&f.name).cloned().unwrap();
         self.ret_type = sig.ret.clone();
         self.current_fn_name = f.name.clone();
+        self.reserved_names = f.reserved_names.clone();
         self.scopes.clear();
         self.scopes.push(HashMap::new());
         for (i, p) in f.params.iter().enumerate() {
@@ -427,6 +437,7 @@ impl Checker {
     fn check_test(&mut self, t: &TestDecl) -> Result<(), Diagnostic> {
         self.ret_type = Type::Unit;
         self.current_fn_name = format!("test `{}`", t.name);
+        self.reserved_names = t.reserved_names.clone();
         self.scopes.clear();
         self.scopes.push(HashMap::new());
         self.scopes.push(HashMap::new());
@@ -479,6 +490,16 @@ impl Checker {
             return Err(Diagnostic::new(
                 "E_NAME",
                 format!("local `{}` conflicts with top-level declaration `{}`", name, name),
+                span,
+            ));
+        }
+        if self.reserved_names.iter().any(|n| n == name) {
+            return Err(Diagnostic::new(
+                "E_NAME",
+                format!(
+                    "local `{}` conflicts with a top-level declaration or import alias",
+                    name
+                ),
                 span,
             ));
         }

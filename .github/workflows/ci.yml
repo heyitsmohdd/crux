@@ -33,9 +33,12 @@ jobs:
           ./target/release/crux check ../examples/structs.cx
           ./target/release/crux check ../examples/lists.cx
           ./target/release/crux check ../examples/results.cx
+          ./target/release/crux check ../examples/modules/main.cx
           ./target/release/crux run ../examples/hello.cx
           ./target/release/crux run ../examples/results.cx
+          ./target/release/crux run ../examples/modules/main.cx
           ./target/release/crux test ../examples/tests.cx
+          ./target/release/crux test ../examples/modules/main.cx
 
   web:
     name: Website

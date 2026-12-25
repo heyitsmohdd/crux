@@ -1,7 +1,7 @@
 # Crux Rebuild Plan (v0.1)
 
 Status: **active development** (0.1 vertical slice: compiler, CLI, examples,
-unit + end-to-end tests, `Option`/`Result`/`?`, docs and site).
+unit + end-to-end tests, `Option`/`Result`/`?`, imports/modules, docs and site).
 
 This document supersedes the previous "agent language" direction. The old v0.3/v1
 compiler is preserved in git history only; it is not the product we are building.
@@ -108,6 +108,7 @@ src/
   lexer.rs       tokens
   ast.rs         AST with spans and expression IDs
   parser.rs      recursive descent + precedence-climbing expressions
+  modules.rs     file-relative import loader, cycle checks, AST flattening
   types.rs       type model + builtin signatures
   checker.rs     name/type/control-flow/pattern checking
   codegen_go.rs  Go source emission
@@ -116,9 +117,11 @@ src/
 Pipeline:
 
 ```
-.cx source
-  -> Lexer -> tokens
-  -> Parser -> AST
+.cx entry source
+  -> Lexer -> tokens (per file)
+  -> Parser -> AST (per file)
+  -> Module loader + rewriter -> canonical single Program
+       (recursively follows imports; module-qualified names, fresh expr IDs)
   -> Checker -> typed AST map (expr ids -> types) + symbol tables
   -> Go codegen -> main.go (+ crux_test.go for `crux test`)
   -> `go build` / `go test`
@@ -133,6 +136,8 @@ spans, and support `--json`.
   with a reserved prefix.
 - Generated helpers, imports, and temporaries use a `__cx_` prefix; user
   identifiers starting with `__` are rejected so collisions are impossible.
+- Imported module declarations are canonicalized as `module.Name` and lowered
+  to `__cx_mod_<module>__<Name>`, with unique prefixes per canonical file path.
 - `enum` values are tagged structs with generated constructor helpers.
 - `Option<T>` and `Result<T, E>` lower to generic tagged structs in a small
   generated prelude (`__cx_Option[T]`, `__cx_Result[T, E]`) with `String()`
@@ -173,18 +178,18 @@ Implemented in the current 0.1 slice:
 - Builtins: `println`, `print`, `eprintln`, `len`, `str`, `assert`, `now_ms`,
   `sleep`
 - Inline `test "name" { ... }` blocks, run with `crux test`
-- Single-file compilation
+- Multi-file projects with file-relative `import`, optional aliases, cycle
+  detection, and per-file diagnostics
 
 Planned next (in order):
 
-1. imports/modules + multi-file projects
-2. maps, string interpolation, methods, closures, user-defined generics
-3. `crux fmt`, `crux lint`, `crux new`, `crux dev`
-4. HTTP server/client, JSON derive, SQLite batteries
-5. Go package import
-6. incremental check store, LSP, playground, package registry
-7. concurrency primitives (`task`, channels, cancellation)
-8. WASM target, prebuilt release binaries, installer
+1. maps, string interpolation, methods, closures, user-defined generics
+2. `crux fmt`, `crux lint`, `crux new`, `crux dev`
+3. HTTP server/client, JSON derive, SQLite batteries
+4. Go package import
+5. incremental check store, LSP, playground, package registry
+6. concurrency primitives (`task`, channels, cancellation)
+7. WASM target, prebuilt release binaries, installer
 
 See `docs/SPEC.md` for the concrete syntax and semantics.
 

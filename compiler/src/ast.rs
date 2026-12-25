@@ -14,6 +14,7 @@ pub struct Program {
 
 #[derive(Clone, Debug)]
 pub enum Item {
+    Import(ImportDecl),
     Fn(FnDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -23,6 +24,7 @@ pub enum Item {
 impl Item {
     pub fn name(&self) -> &str {
         match self {
+            Item::Import(i) => &i.path,
             Item::Fn(f) => &f.name,
             Item::Struct(s) => &s.name,
             Item::Enum(e) => &e.name,
@@ -32,12 +34,21 @@ impl Item {
 
     pub fn span(&self) -> Span {
         match self {
+            Item::Import(i) => i.span,
             Item::Fn(f) => f.span,
             Item::Struct(s) => s.span,
             Item::Enum(e) => e.span,
             Item::Test(t) => t.span,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct ImportDecl {
+    pub alias: Option<(String, Span)>,
+    pub path: String,
+    pub path_span: Span,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +59,8 @@ pub struct FnDecl {
     pub ret: Option<TypeExpr>,
     pub body: Block,
     pub span: Span,
+    /// Original module-local names and import aliases that locals may not shadow.
+    pub reserved_names: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +109,7 @@ pub struct TestDecl {
     pub name_span: Span,
     pub body: Block,
     pub span: Span,
+    pub reserved_names: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
