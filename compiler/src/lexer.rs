@@ -55,6 +55,7 @@ pub enum TokenKind {
     Colon,
     Semi,
     Dot,
+    Question,
     Eof,
 }
 
@@ -219,6 +220,10 @@ impl<'a> Lexer<'a> {
             b'.' => {
                 self.pos += 1;
                 Ok(TokenKind::Dot)
+            }
+            b'?' => {
+                self.pos += 1;
+                Ok(TokenKind::Question)
             }
             b'=' => {
                 self.pos += 1;

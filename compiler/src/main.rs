@@ -611,4 +611,89 @@ mod tests {
         let (program, checked) = check_src(src).unwrap();
         assert!(codegen_go::generate_program(&program, &checked, "n.cx", src).is_ok());
     }
+
+    #[test]
+    fn option_result_and_try_check_and_generate() {
+        let src = r#"
+            fn get(x: Option<Int>) -> Option<Int> {
+                let v = x?;
+                Some(v + 1)
+            }
+            fn div(a: Int, b: Int) -> Result<Int, String> {
+                if b == 0 { Err("zero") } else { Ok(a / b) }
+            }
+            fn chain(a: Int, b: Int) -> Result<Int, String> {
+                let q = div(a, b)?;
+                Ok(q + 1)
+            }
+            fn main() {
+                let none: Option<Int> = None;
+                let bad: Result<Int, String> = Err("bad");
+                println(get(Some(1)), get(none), none == None);
+                println(chain(8, 2), chain(8, 0), chain(8, 2) == Ok(5), bad);
+                match get(Some(3)) {
+                    Some(v) => println(v),
+                    None => println(0),
+                }
+                match chain(8, 2) {
+                    Ok(v) => println(v),
+                    Err(e) => println(e),
+                }
+            }
+        "#;
+        let go = gen_go(src);
+        assert!(go.contains("type __cx_Option[T any] struct"));
+        assert!(go.contains("type __cx_Result[T any, E any] struct"));
+        assert!(go.contains("__cx_Option[int64]{__cx_tag: 0"));
+        assert!(go.contains("__cx_Result[int64, string]{__cx_tag: 1"));
+        assert!(go.contains("__cx_reflect.DeepEqual"));
+    }
+
+    #[test]
+    fn option_result_errors_are_reported() {
+        assert_eq!(err_code("fn main() { let x = None; }"), "E_INFER");
+        assert_eq!(err_code("fn main() { let x = Ok(1); }"), "E_INFER");
+        assert_eq!(err_code("fn main() { let x = Err(\"e\"); }"), "E_INFER");
+        assert_eq!(
+            err_code("fn main() { let x: Option<Int> = Some(\"a\"); }"),
+            "E_TYPE"
+        );
+        assert_eq!(
+            err_code("fn main() { let x = Some(1, 2); }"),
+            "E_CALL"
+        );
+        assert_eq!(err_code("fn main() { let x = None(); }"), "E_CALL");
+        assert_eq!(err_code("fn f(o: Option<Int>) -> Int { o? }"), "E_TYPE");
+        assert_eq!(
+            err_code("fn f(r: Result<Int, String>) -> Result<Int, Int> { let x = r?; Ok(x) }"),
+            "E_TYPE"
+        );
+        assert_eq!(err_code("fn f(x: Int) -> Int { x? }"), "E_TYPE");
+        assert_eq!(
+            err_code("fn main() { let o = Some(1); let n = match o { Some(_) => 1 }; println(n); }"),
+            "E_MATCH_NOT_EXHAUSTIVE"
+        );
+        assert_eq!(
+            err_code("fn main() { let r: Result<Int, String> = Ok(1); let n = match r { Ok(v) => v }; println(n); }"),
+            "E_MATCH_NOT_EXHAUSTIVE"
+        );
+        assert_eq!(
+            err_code("fn main() { let n = match Some(1) { Some(1) => 1, None => 0 }; println(n); }"),
+            "E_MATCH"
+        );
+        assert_eq!(
+            err_code("fn main() { let n = match Some(1) { Some(_) => 1, Some(_) => 2, None => 3 }; println(n); }"),
+            "E_MATCH"
+        );
+        assert_eq!(
+            err_code("fn main() { let n = match 1 { Some(_) => 1, _ => 0 }; println(n); }"),
+            "E_MATCH"
+        );
+        assert_eq!(err_code("fn Some() {}\nfn main() {}"), "E_NAME");
+        assert_eq!(err_code("fn main() { let None = 1; }"), "E_NAME");
+        assert_eq!(
+            err_code("struct Node { next: Option<Node> }\nfn main() {}"),
+            "E_TYPE"
+        );
+    }
 }

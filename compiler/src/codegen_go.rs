@@ -1,7 +1,7 @@
 use crate::ast::*;
 use crate::checker::Checked;
 use crate::diag::{line_of, Diagnostic, Span};
-use crate::types::{is_builtin, Type};
+use crate::types::{is_builtin, is_constructor, Type};
 
 pub fn generate_program(
     program: &Program,
@@ -42,6 +42,7 @@ fn generate(
     source: &str,
     include_tests: bool,
 ) -> Result<String, Diagnostic> {
+    let need_option_result = checked_uses_option_result(checked);
     let mut gen = GoGen {
         program,
         checked,
@@ -49,7 +50,7 @@ fn generate(
         source,
         out: String::new(),
         tmp_counter: 0,
-        use_fmt: false,
+        use_fmt: need_option_result,
         use_os: false,
         use_reflect: false,
         use_time: false,
@@ -59,6 +60,7 @@ fn generate(
         need_print: false,
         need_eprintln: false,
         need_sleep: false,
+        need_option_result,
         current_fn_main: false,
         current_ret: Type::Unit,
         go_returns_nothing: false,
@@ -146,9 +148,42 @@ struct GoGen<'a> {
     need_print: bool,
     need_eprintln: bool,
     need_sleep: bool,
+    need_option_result: bool,
     current_fn_main: bool,
     current_ret: Type,
     go_returns_nothing: bool,
+}
+
+fn type_uses_option_result(ty: &Type) -> bool {
+    match ty {
+        Type::Option(_) | Type::Result(_, _) => true,
+        Type::List(inner) => type_uses_option_result(inner),
+        _ => false,
+    }
+}
+
+fn checked_uses_option_result(checked: &Checked) -> bool {
+    if checked.types.iter().any(type_uses_option_result) {
+        return true;
+    }
+    if checked.fn_sigs.values().any(|sig| {
+        sig.params.iter().any(|(_, t)| type_uses_option_result(t))
+            || type_uses_option_result(&sig.ret)
+    }) {
+        return true;
+    }
+    if checked
+        .structs
+        .values()
+        .any(|info| info.fields.iter().any(|(_, t)| type_uses_option_result(t)))
+    {
+        return true;
+    }
+    checked.enums.values().any(|info| {
+        info.variants
+            .iter()
+            .any(|v| v.payload.iter().any(type_uses_option_result))
+    })
 }
 
 fn go_keyword_or_predeclared(name: &str) -> bool {
@@ -280,7 +315,7 @@ fn is_simple(expr: &Expr) -> bool {
         }
         ExprKind::Field { base, .. } => is_simple(base),
         ExprKind::Index { base, index } => is_simple(base) && is_simple(index),
-        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => false,
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Try(_) | ExprKind::Block(_) => false,
     }
 }
 
@@ -307,11 +342,25 @@ impl<'a> GoGen<'a> {
             Type::String => "string".to_string(),
             Type::Unit => "struct{}".to_string(),
             Type::List(inner) => format!("[]{}", self.go_type(inner)),
+            Type::Option(inner) => format!("__cx_Option[{}]", self.go_type(inner)),
+            Type::Result(ok, err) => format!(
+                "__cx_Result[{}, {}]",
+                self.go_type(ok),
+                self.go_type(err)
+            ),
             Type::Struct(name) | Type::Enum(name) => go_ident(name),
         }
     }
 
     fn emit_type_decls(&mut self) {
+        if self.need_option_result {
+            self.out.push_str(
+                "type __cx_Option[T any] struct {\n\t__cx_tag int64\n\t__cx_v0_0 T\n}\n\n\
+                 func (o __cx_Option[T]) String() string {\n\tif o.__cx_tag == 0 {\n\t\treturn \"Some(\" + __cx_fmt.Sprint(o.__cx_v0_0) + \")\"\n\t}\n\treturn \"None\"\n}\n\n\
+                 type __cx_Result[T any, E any] struct {\n\t__cx_tag int64\n\t__cx_v0_0 T\n\t__cx_v1_0 E\n}\n\n\
+                 func (r __cx_Result[T, E]) String() string {\n\tif r.__cx_tag == 0 {\n\t\treturn \"Ok(\" + __cx_fmt.Sprint(r.__cx_v0_0) + \")\"\n\t}\n\treturn \"Err(\" + __cx_fmt.Sprint(r.__cx_v1_0) + \")\"\n}\n\n",
+            );
+        }
         for item in &self.program.items {
             match item {
                 Item::Struct(s) => {
@@ -513,7 +562,14 @@ impl<'a> GoGen<'a> {
             ExprKind::Float(v) => Ok(format!("float64({})", go_float_lit(*v))),
             ExprKind::Bool(b) => Ok(b.to_string()),
             ExprKind::String(s) => Ok(go_string_lit(s)),
-            ExprKind::Var(name) => Ok(go_ident(name)),
+            ExprKind::Var(name) => {
+                if name == "None" {
+                    let go_ty = self.go_type(&ty);
+                    Ok(format!("{}{{__cx_tag: 1}}", go_ty))
+                } else {
+                    Ok(go_ident(name))
+                }
+            }
             ExprKind::ListLit(elems) => {
                 let elem_ty = match &ty {
                     Type::List(inner) => (**inner).clone(),
@@ -567,7 +623,9 @@ impl<'a> GoGen<'a> {
                 let refs = [left.as_ref(), right.as_ref()];
                 let left_ty = self.checked.types[left.id as usize].clone();
                 let vals = self.lower_operands(&refs, indent)?;
-                if matches!(op, BinaryOp::Eq | BinaryOp::Ne) && matches!(left_ty, Type::Enum(_)) {
+                if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+                    && matches!(left_ty, Type::Enum(_) | Type::Option(_) | Type::Result(_, _))
+                {
                     self.use_reflect = true;
                     let eq = format!("__cx_reflect.DeepEqual({}, {})", vals[0], vals[1]);
                     return Ok(if *op == BinaryOp::Eq {
@@ -601,7 +659,9 @@ impl<'a> GoGen<'a> {
                 self.emit(indent, &format!("{} = {};", go_ident(name), v));
                 Ok("struct{}{}".to_string())
             }
-            ExprKind::Call { callee, args } => self.lower_call(callee, args, expr.span, indent),
+            ExprKind::Call { callee, args } => {
+                self.lower_call(expr.id, callee, args, expr.span, indent)
+            }
             ExprKind::Field {
                 base, name, ..
             } => {
@@ -628,18 +688,83 @@ impl<'a> GoGen<'a> {
             ExprKind::Match { scrutinee, arms } => {
                 self.lower_match(expr.id, scrutinee, arms, indent)
             }
+            ExprKind::Try(inner) => self.lower_try(inner, indent),
             ExprKind::Block(block) => self.lower_block_expr(expr.id, block, indent),
+        }
+    }
+
+    fn lower_try(&mut self, inner: &Expr, indent: usize) -> Result<String, Diagnostic> {
+        let inner_ty = self.checked.types[inner.id as usize].clone();
+        let inner_val = self.lower_expr(inner, indent)?;
+        let tmp = self.fresh("try");
+        self.emit(indent, &format!("{} := {}", tmp, inner_val));
+        let ret_go = self.go_type(&self.current_ret);
+        match &inner_ty {
+            Type::Option(_) => {
+                self.emit(indent, &format!("if {}.__cx_tag != 0 {{", tmp));
+                self.emit(indent + 1, &format!("return {}{{__cx_tag: 1}};", ret_go));
+                self.emit(indent, "}");
+                let res = self.fresh("ok");
+                self.emit(indent, &format!("{} := {}.__cx_v0_0;", res, tmp));
+                Ok(res)
+            }
+            Type::Result(_, _) => {
+                self.emit(indent, &format!("if {}.__cx_tag != 0 {{", tmp));
+                self.emit(
+                    indent + 1,
+                    &format!(
+                        "return {}{{__cx_tag: 1, __cx_v1_0: {}.__cx_v1_0}};",
+                        ret_go, tmp
+                    ),
+                );
+                self.emit(indent, "}");
+                let res = self.fresh("ok");
+                self.emit(indent, &format!("{} := {}.__cx_v0_0;", res, tmp));
+                Ok(res)
+            }
+            _ => Ok(tmp),
         }
     }
 
     fn lower_call(
         &mut self,
+        expr_id: ExprId,
         callee: &Expr,
         args: &[Expr],
         span: Span,
         indent: usize,
     ) -> Result<String, Diagnostic> {
         if let ExprKind::Var(name) = &callee.kind {
+            if is_constructor(name) {
+                let ty = self.checked.types[expr_id as usize].clone();
+                let arg = self.lower_expr(&args[0], indent)?;
+                return match (name.as_str(), ty) {
+                    ("Some", Type::Option(inner)) => {
+                        let inner_go = self.go_type(&inner);
+                        Ok(format!(
+                            "__cx_Option[{}]{{__cx_tag: 0, __cx_v0_0: {}}}",
+                            inner_go, arg
+                        ))
+                    }
+                    ("Ok", Type::Result(ok, err)) => {
+                        let ok_go = self.go_type(&ok);
+                        let err_go = self.go_type(&err);
+                        Ok(format!(
+                            "__cx_Result[{}, {}]{{__cx_tag: 0, __cx_v0_0: {}}}",
+                            ok_go, err_go, arg
+                        ))
+                    }
+                    ("Err", Type::Result(ok, err)) => {
+                        let ok_go = self.go_type(&ok);
+                        let err_go = self.go_type(&err);
+                        Ok(format!(
+                            "__cx_Result[{}, {}]{{__cx_tag: 1, __cx_v1_0: {}}}",
+                            ok_go, err_go, arg
+                        ))
+                    }
+                    _ => Ok("struct{}{}".to_string()),
+                };
+            }
             if is_builtin(name) {
                 let refs: Vec<&Expr> = args.iter().collect();
                 let vals = self.lower_operands(&refs, indent)?;
@@ -902,6 +1027,52 @@ impl<'a> GoGen<'a> {
                 }
                 self.emit(indent, "}");
             }
+            Type::Option(_) => {
+                self.emit(indent, &format!("switch {}.__cx_tag {{", sv));
+                for arm in arms {
+                    match &arm.pattern.kind {
+                        PatternKind::OptionSome(_) => {
+                            self.emit(indent + 1, "case 0: {");
+                            self.emit_arm(arm, &sv, None, None, target.as_deref(), indent + 2)?;
+                            self.emit(indent + 1, "}");
+                        }
+                        PatternKind::OptionNone => {
+                            self.emit(indent + 1, "case 1: {");
+                            self.emit_arm(arm, &sv, None, None, target.as_deref(), indent + 2)?;
+                            self.emit(indent + 1, "}");
+                        }
+                        _ => {
+                            self.emit(indent + 1, "default: {");
+                            self.emit_arm(arm, &sv, None, None, target.as_deref(), indent + 2)?;
+                            self.emit(indent + 1, "}");
+                        }
+                    }
+                }
+                self.emit(indent, "}");
+            }
+            Type::Result(_, _) => {
+                self.emit(indent, &format!("switch {}.__cx_tag {{", sv));
+                for arm in arms {
+                    match &arm.pattern.kind {
+                        PatternKind::ResultOk(_) => {
+                            self.emit(indent + 1, "case 0: {");
+                            self.emit_arm(arm, &sv, None, None, target.as_deref(), indent + 2)?;
+                            self.emit(indent + 1, "}");
+                        }
+                        PatternKind::ResultErr(_) => {
+                            self.emit(indent + 1, "case 1: {");
+                            self.emit_arm(arm, &sv, None, None, target.as_deref(), indent + 2)?;
+                            self.emit(indent + 1, "}");
+                        }
+                        _ => {
+                            self.emit(indent + 1, "default: {");
+                            self.emit_arm(arm, &sv, None, None, target.as_deref(), indent + 2)?;
+                            self.emit(indent + 1, "}");
+                        }
+                    }
+                }
+                self.emit(indent, "}");
+            }
             _ => {
                 if let Some(arm) = arms.first() {
                     self.emit(indent, "{");
@@ -947,6 +1118,27 @@ impl<'a> GoGen<'a> {
                     }
                 }
                 let _ = info;
+            }
+            PatternKind::OptionSome(inner) => {
+                if let PatternKind::Bind(name) = &inner.kind {
+                    let n = go_ident(name);
+                    self.emit(indent, &format!("{} := {}.__cx_v0_0", n, scrut_var));
+                    self.emit(indent, &format!("_ = {}", n));
+                }
+            }
+            PatternKind::ResultOk(inner) => {
+                if let PatternKind::Bind(name) = &inner.kind {
+                    let n = go_ident(name);
+                    self.emit(indent, &format!("{} := {}.__cx_v0_0", n, scrut_var));
+                    self.emit(indent, &format!("_ = {}", n));
+                }
+            }
+            PatternKind::ResultErr(inner) => {
+                if let PatternKind::Bind(name) = &inner.kind {
+                    let n = go_ident(name);
+                    self.emit(indent, &format!("{} := {}.__cx_v1_0", n, scrut_var));
+                    self.emit(indent, &format!("_ = {}", n));
+                }
             }
             _ => {}
         }

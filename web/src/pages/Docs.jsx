@@ -13,9 +13,9 @@ const NUM_COLOR = '#fb923c'
 const TOKEN_RULES = [
   { regex: /\/\/.*/g, cls: 'comment' },
   { regex: /"[^"]*"/g, cls: 'str' },
-  { regex: /\b(List|Int|Float|Bool|String)\b/g, cls: 'type' },
+  { regex: /\b(Option|Result|List|Int|Float|Bool|String)\b/g, cls: 'type' },
   { regex: /\b(fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\b/g, cls: 'kw' },
-  { regex: /\b(println|print|eprintln|len|str|assert|now_ms|sleep)\b/g, cls: 'fn' },
+  { regex: /\b(Some|None|Ok|Err|println|print|eprintln|len|str|assert|now_ms|sleep)\b/g, cls: 'fn' },
   { regex: /\b\d+(\.\d+)?\b/g, cls: 'num' },
 ]
 

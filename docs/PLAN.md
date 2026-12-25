@@ -1,7 +1,7 @@
 # Crux Rebuild Plan (v0.1)
 
-Status: **active rebuild** on branch `rebuild-v0.1` (working vertical slice:
-compiler, CLI, examples, unit + end-to-end tests, docs and site rewritten).
+Status: **active development** (0.1 vertical slice: compiler, CLI, examples,
+unit + end-to-end tests, `Option`/`Result`/`?`, docs and site).
 
 This document supersedes the previous "agent language" direction. The old v0.3/v1
 compiler is preserved in git history only; it is not the product we are building.
@@ -134,8 +134,13 @@ spans, and support `--json`.
 - Generated helpers, imports, and temporaries use a `__cx_` prefix; user
   identifiers starting with `__` are rejected so collisions are impossible.
 - `enum` values are tagged structs with generated constructor helpers.
+- `Option<T>` and `Result<T, E>` lower to generic tagged structs in a small
+  generated prelude (`__cx_Option[T]`, `__cx_Result[T, E]`) with `String()`
+  methods for readable printing.
 - `match` compiles to a Go `switch` on the tag (or value for primitive matches),
   lowered into statements plus a temporary variable when used as an expression.
+- `?` lowers to an early `return` of `None`/`Err` on the failure tag, then
+  extracts the success payload.
 - `List<T>` maps to `[]T` (with `Int` -> `int64`).
 - `struct` maps to a Go struct.
 
@@ -148,19 +153,23 @@ spans, and support `--json`.
 
 ## 6. Language 0.1 surface (current target)
 
-Implemented in the first vertical slice:
+Implemented in the current 0.1 slice:
 
 - `fn` declarations with typed parameters and optional return type
 - `struct` declarations, field access, struct literals
 - `enum` declarations (unit and tuple variants), constructors, `match`
-- Exhaustive matching checks for enums/bools (wildcard accepted)
+- `Option<T>` / `Result<T, E>` with `Some`/`None`, `Ok`/`Err`, exhaustive
+  matching, and `?` propagation
+- Exhaustive matching checks for enums, `Option`, `Result`, and bools (wildcard
+  accepted)
 - `let` / `let mut`, assignment to mutable locals
 - `if` / `else` (statement and expression), `while`, `for x in xs`,
   `for i, x in xs`
 - `return`
 - Expressions: literals, variables, unary/binary ops, calls, field access,
-  list literals and indexing, blocks, `match`, `if`
-- Types: `Int`, `Float`, `Bool`, `String`, `List<T>`, structs, enums
+  list literals and indexing, blocks, `match`, `if`, postfix `?`
+- Types: `Int`, `Float`, `Bool`, `String`, `List<T>`, `Option<T>`,
+  `Result<T, E>`, structs, enums
 - Builtins: `println`, `print`, `eprintln`, `len`, `str`, `assert`, `now_ms`,
   `sleep`
 - Inline `test "name" { ... }` blocks, run with `crux test`
@@ -168,15 +177,14 @@ Implemented in the first vertical slice:
 
 Planned next (in order):
 
-1. `Option<T>` / `Result<T, E>` + `?`
-2. imports/modules + multi-file projects
-3. maps, string interpolation, methods, closures
-4. `crux fmt`, `crux lint`, `crux new`, `crux dev`
-5. HTTP server/client, JSON derive, SQLite batteries
-6. Go package import
-7. incremental check store, LSP, playground, package registry
-8. concurrency primitives (`task`, channels, cancellation)
-9. WASM target, prebuilt release binaries, installer
+1. imports/modules + multi-file projects
+2. maps, string interpolation, methods, closures, user-defined generics
+3. `crux fmt`, `crux lint`, `crux new`, `crux dev`
+4. HTTP server/client, JSON derive, SQLite batteries
+5. Go package import
+6. incremental check store, LSP, playground, package registry
+7. concurrency primitives (`task`, channels, cancellation)
+8. WASM target, prebuilt release binaries, installer
 
 See `docs/SPEC.md` for the concrete syntax and semantics.
 

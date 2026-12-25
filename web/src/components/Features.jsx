@@ -3,8 +3,8 @@ import styles from './Features.module.css'
 const FEATURES = [
   {
     tag: 'types',
-    title: 'Enums and exhaustive match.',
-    body: 'Sum types with payloads and match arms that the checker proves exhaustive. Forget a variant and the compiler stops you before the program runs.',
+    title: 'Enums, Option, Result, and match.',
+    body: 'Sum types with payloads, Option/Result with ?, and match arms that the checker proves exhaustive. Forget a variant and the compiler stops you before the program runs.',
     example: 'E_MATCH_NOT_EXHAUSTIVE: missing variant `Shape.Empty`',
     exampleColor: 'red',
   },

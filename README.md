@@ -1,5 +1,7 @@
 # Crux
 
+[![CI](https://github.com/heyitsmohdd/crux/actions/workflows/ci.yml/badge.svg)](https://github.com/heyitsmohdd/crux/actions/workflows/ci.yml)
+
 Crux is a fast, batteries-included programming language with a Go-simple feel.
 Source files use the `.cx` extension, and the compiler lowers Crux to Go so
 programs inherit Go's garbage collector, cross-compilation, standard library,
@@ -17,6 +19,8 @@ matching, and concise error handling, and its tooling has sharp edges. Crux
 keeps Go's operational simplicity while adding:
 
 - `enum` types with payloads and exhaustive `match`
+- `Option<T>` and `Result<T, E>` with `Some`/`None`, `Ok`/`Err`, exhaustive
+  matching, and `?` error propagation
 - `struct` values, `List<T>`, and immutable-by-default locals (`let` / `let mut`)
 - Expressions as values (`if`, `match`, blocks) with clean, readable syntax
 - A small batteries-included standard surface, starting with printing, lists,
@@ -52,6 +56,37 @@ fn main() {
 
 More runnable programs live in [`examples/`](examples).
 
+### Option, Result, and `?`
+
+```crux
+fn checked_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        Err("division by zero")
+    } else {
+        Ok(a / b)
+    }
+}
+
+fn halve_then_add(a: Int) -> Result<Int, String> {
+    let half = checked_div(a, 2)?;
+    Ok(half + 1)
+}
+
+fn main() {
+    match halve_then_add(10) {
+        Ok(v) => println("ok", v),
+        Err(e) => println("error", e),
+    }
+    let missing: Option<Int> = None;
+    println(missing, Some(42));
+}
+```
+
+`?` early-returns `None` from an `Option`-returning function or `Err(e)` from a
+`Result`-returning function when the error type matches. `None` and `Ok`/`Err`
+need an expected type when their type arguments cannot be inferred from context
+(`E_INFER`).
+
 ## Build and run
 
 The compiler is a zero-dependency Rust crate. Running, building, and testing
@@ -66,6 +101,7 @@ cargo build --release
 # Check, run, build, and test
 ./target/release/crux check ../examples/hello.cx
 ./target/release/crux run ../examples/enums.cx
+./target/release/crux run ../examples/results.cx
 ./target/release/crux build ../examples/hello.cx -o ./hello
 ./target/release/crux test ../examples/tests.cx
 
@@ -92,12 +128,15 @@ stderr and use `file:line:col` with a caret snippet.
 - `fn` declarations with typed parameters and optional return types
 - `struct` declarations, struct literals, and field access
 - `enum` declarations (unit and payload variants), constructors, and `match`
-- Exhaustive matching for enums and booleans
+- `Option<T>` (`Some(x)` / `None`) and `Result<T, E>` (`Ok(x)` / `Err(e)`)
+  with exhaustive `match` and `?` propagation
+- Exhaustive matching for enums, `Option`, `Result`, and booleans
 - `let`, `let mut`, assignment to mutable locals, `if`/`else`, `while`, `for`
   (`for x in xs`, `for i, x in xs`), `return`
 - Expressions: literals, variables, unary/binary operators, calls, field access,
-  list literals/indexing, blocks, `if`, `match`
-- Types: `Int`, `Float`, `Bool`, `String`, `List<T>`, structs, enums
+  list literals/indexing, blocks, `if`, `match`, postfix `?`
+- Types: `Int`, `Float`, `Bool`, `String`, `List<T>`, `Option<T>`,
+  `Result<T, E>`, structs, enums
 - Builtins: `println`, `print`, `eprintln`, `len`, `str`, `assert`, `now_ms`,
   `sleep`
 - Inline `test "name" { ... }` blocks run with `crux test`
@@ -106,16 +145,18 @@ stderr and use `file:line:col` with a caret snippet.
 ### Known limitations
 
 - Single file per compilation; no imports or modules yet
-- No `Option<T>`, `Result<T, E>`, or `?` operator yet
-- No maps, string interpolation, methods, closures, or generics yet
+- No maps, string interpolation, methods, closures, or user-defined generics yet
+- `Some`, `None`, `Ok`, and `Err` are reserved constructor names; `None` needs
+  an expected `Option<T>`, and `Ok`/`Err` need an expected `Result<T, E>` when
+  the other type argument cannot be inferred
 - No formatter (`crux fmt`), `new`, linting, LSP, package manager, or docs
   generator yet
 - No built-in HTTP, JSON, or SQLite libraries yet
-- Local variables cannot shadow other locals, parameters, builtins, or top-level
-  declarations
+- Local variables cannot shadow other locals, parameters, builtins, constructors,
+  or top-level declarations
 - Struct fields are immutable (assignment is only allowed to `let mut` locals)
-- `enum` equality uses deep structural comparison; struct/list equality is not
-  supported
+- `enum`, `Option`, and `Result` equality uses deep structural comparison;
+  struct/list equality is not supported
 
 See [`docs/SPEC.md`](docs/SPEC.md) for the complete syntax and semantics, and
 [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
@@ -131,6 +172,7 @@ docs/SPEC.md        language specification for the implemented 0.1 subset
 docs/PLAN.md        product direction and roadmap
 editors/vscode/     basic VS Code syntax highlighting
 web/                landing page and docs site (React + Vite)
+.github/workflows/  CI: compiler tests + website build
 ```
 
 ## Website

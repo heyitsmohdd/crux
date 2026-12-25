@@ -1,0 +1,69 @@
+fn find(xs: List<Int>, target: Int) -> Option<Int> {
+    for i, x in xs {
+        if x == target {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn first_plus_one(xs: List<Int>) -> Option<Int> {
+    let index = find(xs, 20)?;
+    Some(index + 1)
+}
+
+fn checked_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        Err("division by zero")
+    } else {
+        Ok(a / b)
+    }
+}
+
+fn div_chain(a: Int, b: Int) -> Result<Int, String> {
+    let quotient = checked_div(a, b)?;
+    let halved = checked_div(quotient, 2)?;
+    Ok(halved + 100)
+}
+
+fn describe_option(value: Option<Int>) -> String {
+    match value {
+        Some(v) => "some:" + str(v),
+        None => "none",
+    }
+}
+
+fn describe_result(value: Result<Int, String>) -> String {
+    match value {
+        Ok(v) => "ok:" + str(v),
+        Err(e) => "err:" + e,
+    }
+}
+
+fn main() {
+    let xs = [10, 20, 30];
+    println("find", describe_option(find(xs, 20)), describe_option(find(xs, 99)));
+    println("propagate", first_plus_one(xs), first_plus_one([10, 30]));
+
+    println(
+        "div",
+        describe_result(div_chain(100, 5)),
+        describe_result(div_chain(100, 0)),
+        describe_result(div_chain(101, 2)),
+    );
+
+    let none: Option<Int> = None;
+    let ok: Result<Int, String> = Ok(7);
+    let err: Result<Int, String> = Err("boom");
+    println("values", none, Some(42), ok, err);
+    println("equality", none == None, find(xs, 20) == Some(1));
+
+    match checked_div(9, 3) {
+        Ok(v) => println("matched ok", v),
+        Err(e) => println("matched err", e),
+    }
+    match find(xs, 20) {
+        Some(i) => println("matched some", i),
+        None => println("matched none"),
+    }
+}

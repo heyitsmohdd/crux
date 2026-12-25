@@ -108,6 +108,8 @@ pub struct TypeExpr {
 pub enum TypeExprKind {
     Named(String),
     List(Box<TypeExpr>),
+    Option(Box<TypeExpr>),
+    Result(Box<TypeExpr>, Box<TypeExpr>),
 }
 
 #[derive(Clone, Debug)]
@@ -225,6 +227,7 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<MatchArm>,
     },
+    Try(Box<Expr>),
     Block(Block),
 }
 
@@ -284,6 +287,10 @@ pub enum PatternKind {
         variant_span: Span,
         args: Vec<Pattern>,
     },
+    OptionSome(Box<Pattern>),
+    OptionNone,
+    ResultOk(Box<Pattern>),
+    ResultErr(Box<Pattern>),
 }
 
 impl Pattern {
@@ -355,6 +362,7 @@ pub fn expr_diverges(expr: &Expr) -> bool {
             }
             !arms.is_empty() && arms.iter().all(|a| expr_diverges(&a.body))
         }
+        ExprKind::Try(inner) => expr_diverges(inner),
         ExprKind::Block(b) => block_diverges(b),
     }
 }

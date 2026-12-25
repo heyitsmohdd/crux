@@ -13,6 +13,7 @@ export const DOC_SECTIONS = [
       { slug: 'types',     label: 'Types' },
       { slug: 'functions', label: 'Functions & Control Flow' },
       { slug: 'data',      label: 'Structs, Enums & Match' },
+      { slug: 'options',   label: 'Option, Result & ?' },
       { slug: 'tests',     label: 'Tests' },
     ],
   },
@@ -49,7 +50,7 @@ export const DOC_PAGES = {
       { type: 'h2', text: 'Status', anchor: 'Status' },
       {
         type: 'p',
-        text: 'This is an early 0.1 vertical slice: single-file programs, core types, structs, enums, match, lists, loops, functions, inline tests, and a check/run/build/test CLI. Imports, Option/Result, maps, closures, a formatter, an LSP, and standard libraries for HTTP/JSON/SQLite are planned. See the Status & Roadmap page for the honest current boundary.',
+        text: 'This is an early 0.1 vertical slice: single-file programs, core types, structs, enums, Option/Result with ?, match, lists, loops, functions, inline tests, and a check/run/build/test CLI. Imports, maps, closures, a formatter, an LSP, and standard libraries for HTTP/JSON/SQLite are planned. See the Status & Roadmap page for the honest current boundary.',
       },
     ],
   },
@@ -140,7 +141,7 @@ crux build hello.cx -o ./hello
   types: {
     title: 'Types',
     subtitle: 'The current 0.1 type surface.',
-    anchors: ['Primitive types', 'Lists', 'Structs and enums', 'No implicit conversion'],
+    anchors: ['Primitive types', 'Lists', 'Option and Result', 'Structs and enums', 'No implicit conversion'],
     body: [
       { type: 'h2', text: 'Primitive types', anchor: 'Primitive types' },
       {
@@ -165,6 +166,19 @@ println(len(nums), nums[0]);`,
         type: 'p',
         text: 'List literals infer List<T> from their elements. An empty list needs an expected type, for example from a let annotation, branch, argument, or return type. Indexing requires an Int index. Lists have a fixed set of operations in 0.1: literals, indexing, len, and for loops.',
       },
+      { type: 'h2', text: 'Option and Result', anchor: 'Option and Result' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `let maybe: Option<Int> = Some(42);
+let missing: Option<Int> = None;
+let ok: Result<Int, String> = Ok(7);
+let err: Result<Int, String> = Err("boom");`,
+      },
+      {
+        type: 'p',
+        text: 'Option<T> is Some(value) or None. Result<T, E> is Ok(value) or Err(error). Some infers its type from the value; None needs an expected Option<T>, and Ok/Err need an expected Result<T, E> when the other type argument is not known. Option and Result support == and != with deep payload comparison. See Option, Result & ? for matching and propagation.',
+      },
       { type: 'h2', text: 'Structs and enums', anchor: 'Structs and enums' },
       {
         type: 'p',
@@ -173,7 +187,7 @@ println(len(nums), nums[0]);`,
       { type: 'h2', text: 'No implicit conversion', anchor: 'No implicit conversion' },
       {
         type: 'p',
-        text: 'Int and Float do not mix. Write 1.0 for a Float. Arithmetic requires matching types, and % requires Int. Ordering works on Int, Float, and String. Equality works on Int, Float, Bool, String, and enums.',
+        text: 'Int and Float do not mix. Write 1.0 for a Float. Arithmetic requires matching types, and % requires Int. Ordering works on Int, Float, and String. Equality works on Int, Float, Bool, String, enums, Option, and Result.',
       },
     ],
   },
@@ -317,12 +331,95 @@ let c = Shape.Empty;`,
       },
       {
         type: 'p',
-        text: 'Patterns support wildcard _, a binding name (catch-all), integer/string/bool literals, and Enum.Variant / Enum.Variant(p1, p2, ...). Variant payload patterns may only be _ or a binding name. The scrutinee is evaluated once. A catch-all must be the last arm, and duplicate arms or bindings are rejected.',
+        text: 'Patterns support wildcard _, a binding name (catch-all), integer/string/bool literals, Enum.Variant / Enum.Variant(p1, p2, ...), and Option/Result patterns Some(p), None, Ok(p), and Err(p). Payload patterns may only be _ or a binding name. The scrutinee is evaluated once. A catch-all must be the last arm, and duplicate arms or bindings are rejected.',
       },
       { type: 'h2', text: 'Exhaustiveness', anchor: 'Exhaustiveness' },
       {
         type: 'p',
-        text: 'Enum matches must cover every variant (or end with a catch-all). Bool matches must cover true and false (or a catch-all). Int and String matches require a catch-all. Missing cases report E_MATCH_NOT_EXHAUSTIVE; an early catch-all reports E_MATCH_ORDER.',
+        text: 'Enum matches must cover every variant (or end with a catch-all). Option matches must cover Some and None; Result matches must cover Ok and Err. Bool matches must cover true and false (or a catch-all). Int and String matches require a catch-all. Missing cases report E_MATCH_NOT_EXHAUSTIVE; an early catch-all reports E_MATCH_ORDER.',
+      },
+    ],
+  },
+
+  options: {
+    title: 'Option, Result & ?',
+    subtitle: 'Null-safe optionals, typed errors, and early propagation.',
+    anchors: ['Option', 'Result', 'Propagation with ?', 'Matching', 'Rules'],
+    body: [
+      { type: 'h2', text: 'Option', anchor: 'Option' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn find(xs: List<Int>, target: Int) -> Option<Int> {
+    for i, x in xs {
+        if x == target {
+            return Some(i);
+        }
+    }
+    None
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Option<T> is either Some(value) or None. Some infers Option<T> from its argument. None needs an expected Option<T> from a let annotation, parameter, return type, or match arm; otherwise the checker reports E_INFER.',
+      },
+      { type: 'h2', text: 'Result', anchor: 'Result' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn checked_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        Err("division by zero")
+    } else {
+        Ok(a / b)
+    }
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Result<T, E> is either Ok(value) or Err(error). Ok and Err need an expected Result<T, E> so the other type argument is known; otherwise they report E_INFER. Some, None, Ok, and Err are reserved constructor names.',
+      },
+      { type: 'h2', text: 'Propagation with ?', anchor: 'Propagation with ?' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn first_plus_one(xs: List<Int>) -> Option<Int> {
+    let index = find(xs, 20)?;
+    Some(index + 1)
+}
+
+fn div_chain(a: Int, b: Int) -> Result<Int, String> {
+    let quotient = checked_div(a, b)?;
+    let halved = checked_div(quotient, 2)?;
+    Ok(halved + 100)
+}`,
+      },
+      {
+        type: 'p',
+        text: 'On Option<T>, ? evaluates to T for Some and early-returns None for None; the enclosing function must return Option<...>. On Result<T, E>, ? evaluates to T for Ok and early-returns Err(e) for Err(e); the enclosing function must return Result<..., E> with the same error type E. Using ? on another type or in a function with an incompatible return type is E_TYPE. main and tests return Unit, so ? cannot be used there directly.',
+      },
+      { type: 'h2', text: 'Matching', anchor: 'Matching' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `match find(xs, 20) {
+    Some(i) => println("found at", i),
+    None => println("not found"),
+}
+
+match checked_div(9, 3) {
+    Ok(v) => println("ok", v),
+    Err(e) => println("err", e),
+}`,
+      },
+      {
+        type: 'p',
+        text: 'Option matches must cover Some and None; Result matches must cover Ok and Err (or end with a catch-all). Payload patterns may only be _ or a binding name. Duplicate arms are E_MATCH and missing cases are E_MATCH_NOT_EXHAUSTIVE.',
+      },
+      { type: 'h2', text: 'Rules', anchor: 'Rules' },
+      {
+        type: 'p',
+        text: 'Option and Result support == and != when both sides have the same type, comparing payloads deeply. Ordering and arithmetic are not supported. println, print, eprintln, and str render them as Some(x), None, Ok(x), and Err(e). Recursive value types through Option or Result are rejected like other by-value recursion; use List<...> to break a cycle.',
       },
     ],
   },
@@ -402,7 +499,7 @@ crux help                         Show help`,
   examples: {
     title: 'Examples',
     subtitle: 'Small .cx programs to copy from.',
-    anchors: ['Enums and match', 'Structs', 'Lists', 'Tests'],
+    anchors: ['Enums and match', 'Structs', 'Lists', 'Option, Result, and ?', 'Tests'],
     body: [
       { type: 'h2', text: 'Enums and match', anchor: 'Enums and match' },
       {
@@ -471,6 +568,32 @@ fn main() {
     }
 }`,
       },
+      { type: 'h2', text: 'Option, Result, and ?', anchor: 'Option, Result, and ?' },
+      {
+        type: 'code',
+        lang: 'crux',
+        text: `fn checked_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        Err("division by zero")
+    } else {
+        Ok(a / b)
+    }
+}
+
+fn halve_then_add(a: Int) -> Result<Int, String> {
+    let half = checked_div(a, 2)?;
+    Ok(half + 1)
+}
+
+fn main() {
+    match halve_then_add(10) {
+        Ok(v) => println("ok", v),
+        Err(e) => println("error", e),
+    }
+    let missing: Option<Int> = None;
+    println(missing, Some(42));
+}`,
+      },
       { type: 'h2', text: 'Tests', anchor: 'Tests' },
       {
         type: 'code',
@@ -495,12 +618,12 @@ test "parity" {
       { type: 'h2', text: 'Implemented', anchor: 'Implemented' },
       {
         type: 'p',
-        text: 'Single-file Crux programs with functions, structs, enums, exhaustive match, lists, let/let mut, assignment to mutable locals, if/else, while, for loops, return, blocks, and expression-oriented control flow. Builtins: println, print, eprintln, len, str, assert, now_ms, sleep. Inline tests, coded diagnostics, JSON diagnostics, and check/run/build/test.',
+        text: 'Single-file Crux programs with functions, structs, enums, Option<T>, Result<T, E>, ? propagation, exhaustive match, lists, let/let mut, assignment to mutable locals, if/else, while, for loops, return, blocks, and expression-oriented control flow. Builtins: println, print, eprintln, len, str, assert, now_ms, sleep. Inline tests, coded diagnostics, JSON diagnostics, and check/run/build/test.',
       },
       { type: 'h2', text: 'Planned next', anchor: 'Planned next' },
       {
         type: 'p',
-        text: 'Option<T> and Result<T, E> with ?, imports and multi-file projects, maps, string interpolation, methods and closures, a formatter, linting, crux new, watch mode, HTTP/JSON/SQLite batteries, Go package imports, an LSP, a package registry, concurrency primitives, and a browser playground.',
+        text: 'Imports and multi-file projects, maps, string interpolation, methods and closures, user-defined generics, a formatter, linting, crux new, watch mode, HTTP/JSON/SQLite batteries, Go package imports, an LSP, a package registry, concurrency primitives, and a browser playground.',
       },
       { type: 'h2', text: 'Not in 0.1', anchor: 'Not in 0.1' },
       {

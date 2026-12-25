@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
-use crate::types::{is_builtin, Type};
+use crate::types::{is_builtin, is_constructor, Type};
 
 #[derive(Clone, Debug)]
 pub struct FnSig {
@@ -49,6 +49,10 @@ struct Coverage {
     bools: HashSet<bool>,
     ints: HashSet<i64>,
     strings: HashSet<String>,
+    option_some: bool,
+    option_none: bool,
+    result_ok: bool,
+    result_err: bool,
 }
 
 pub fn check(program: &Program) -> Result<Checked, Diagnostic> {
@@ -226,6 +230,13 @@ fn declare_top(name: &str, span: Span, top_names: &mut HashMap<String, Span>) ->
             span,
         ));
     }
+    if is_constructor(name) {
+        return Err(Diagnostic::new(
+            "E_NAME",
+            format!("constructor `{}` is reserved and cannot be declared", name),
+            span,
+        ));
+    }
     if top_names.contains_key(name) {
         return Err(Diagnostic::new(
             "E_NAME",
@@ -253,6 +264,16 @@ fn resolve_type(
                 "`List` requires a type argument, e.g. `List<Int>`",
                 te.span,
             )),
+            "Option" => Err(Diagnostic::new(
+                "E_TYPE",
+                "`Option` requires a type argument, e.g. `Option<Int>`",
+                te.span,
+            )),
+            "Result" => Err(Diagnostic::new(
+                "E_TYPE",
+                "`Result` requires two type arguments, e.g. `Result<Int, String>`",
+                te.span,
+            )),
             other => {
                 if struct_names.contains(other) {
                     Ok(Type::Struct(other.to_string()))
@@ -271,12 +292,26 @@ fn resolve_type(
             let t = resolve_type(inner, struct_names, enum_names)?;
             Ok(Type::List(Box::new(t)))
         }
+        TypeExprKind::Option(inner) => {
+            let t = resolve_type(inner, struct_names, enum_names)?;
+            Ok(Type::Option(Box::new(t)))
+        }
+        TypeExprKind::Result(ok, err) => {
+            let ok = resolve_type(ok, struct_names, enum_names)?;
+            let err = resolve_type(err, struct_names, enum_names)?;
+            Ok(Type::Result(Box::new(ok), Box::new(err)))
+        }
     }
 }
 
 fn collect_deps(ty: &Type, out: &mut Vec<String>) {
     match ty {
         Type::Struct(name) | Type::Enum(name) => out.push(name.clone()),
+        Type::Option(inner) => collect_deps(inner, out),
+        Type::Result(ok, err) => {
+            collect_deps(ok, out);
+            collect_deps(err, out);
+        }
         Type::List(_) => {}
         _ => {}
     }
@@ -433,6 +468,13 @@ impl Checker {
                 span,
             ));
         }
+        if is_constructor(name) {
+            return Err(Diagnostic::new(
+                "E_NAME",
+                format!("constructor `{}` is reserved and cannot be rebound", name),
+                span,
+            ));
+        }
         if self.top_names.contains_key(name) {
             return Err(Diagnostic::new(
                 "E_NAME",
@@ -540,6 +582,16 @@ impl Checker {
                     "`List` requires a type argument, e.g. `List<Int>`",
                     te.span,
                 )),
+                "Option" => Err(Diagnostic::new(
+                    "E_TYPE",
+                    "`Option` requires a type argument, e.g. `Option<Int>`",
+                    te.span,
+                )),
+                "Result" => Err(Diagnostic::new(
+                    "E_TYPE",
+                    "`Result` requires two type arguments, e.g. `Result<Int, String>`",
+                    te.span,
+                )),
                 other => {
                     let is_struct = self
                         .structs
@@ -562,6 +614,15 @@ impl Checker {
             TypeExprKind::List(inner) => {
                 let t = self.resolve_type_expr(inner)?;
                 Ok(Type::List(Box::new(t)))
+            }
+            TypeExprKind::Option(inner) => {
+                let t = self.resolve_type_expr(inner)?;
+                Ok(Type::Option(Box::new(t)))
+            }
+            TypeExprKind::Result(ok, err) => {
+                let ok = self.resolve_type_expr(ok)?;
+                let err = self.resolve_type_expr(err)?;
+                Ok(Type::Result(Box::new(ok), Box::new(err)))
             }
         }
     }
@@ -624,6 +685,31 @@ impl Checker {
                         "`_` cannot be used as an expression",
                         expr.span,
                     ));
+                }
+                if matches!(name.as_str(), "Some" | "Ok" | "Err") {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("`{}` must be called with one argument", name),
+                        expr.span,
+                    ));
+                }
+                if name == "None" {
+                    return match expected {
+                        Some(Type::Option(inner)) => Ok(Type::Option(inner.clone())),
+                        Some(other) => Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("expected `{}`, found `None`", other),
+                            expr.span,
+                        )),
+                        None => Err(Diagnostic::new(
+                            "E_INFER",
+                            "cannot infer type of `None`",
+                            expr.span,
+                        )
+                        .with_help(
+                            "add a type annotation, e.g. `let x: Option<Int> = None;`",
+                        )),
+                    };
                 }
                 if let Some(local) = self.lookup_local(name) {
                     return Ok(local.ty);
@@ -770,6 +856,7 @@ impl Checker {
                 };
                 let Some(local) = self.lookup_local(name) else {
                     if is_builtin(name)
+                        || is_constructor(name)
                         || self.fn_sigs.contains_key(name)
                         || self.top_names.contains_key(name)
                     {
@@ -799,7 +886,7 @@ impl Checker {
                 self.types[target.id as usize] = local.ty;
                 Ok(Type::Unit)
             }
-            ExprKind::Call { callee, args } => self.check_call(callee, args, expr.span),
+            ExprKind::Call { callee, args } => self.check_call(callee, args, expected, expr.span),
             ExprKind::Field {
                 base,
                 name,
@@ -830,6 +917,7 @@ impl Checker {
             ExprKind::Match { scrutinee, arms } => {
                 self.check_match(scrutinee, arms, expected, expr.span)
             }
+            ExprKind::Try(inner) => self.check_try(inner, expr.span),
             ExprKind::Block(block) => self.check_block(block, expected),
         }
     }
@@ -852,7 +940,13 @@ impl Checker {
                 self.check_expr(right, Some(&lt))?;
                 if matches!(
                     lt,
-                    Type::Int | Type::Float | Type::Bool | Type::String | Type::Enum(_)
+                    Type::Int
+                        | Type::Float
+                        | Type::Bool
+                        | Type::String
+                        | Type::Enum(_)
+                        | Type::Option(_)
+                        | Type::Result(_, _)
                 ) {
                     Ok(Type::Bool)
                 } else {
@@ -922,9 +1016,15 @@ impl Checker {
         &mut self,
         callee: &Expr,
         args: &[Expr],
+        expected: Option<&Type>,
         span: Span,
     ) -> Result<Type, Diagnostic> {
         if let ExprKind::Var(name) = &callee.kind {
+            if is_constructor(name) {
+                let ty = self.check_constructor(name, args, expected, span)?;
+                self.types[callee.id as usize] = Type::Unit;
+                return Ok(ty);
+            }
             if is_builtin(name) {
                 let ty = self.check_builtin(name, args, span)?;
                 self.types[callee.id as usize] = Type::Unit;
@@ -1124,6 +1224,125 @@ impl Checker {
         }
     }
 
+    fn check_constructor(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        if name == "None" {
+            return Err(Diagnostic::new(
+                "E_CALL",
+                "`None` is not callable; write `None` without parentheses",
+                span,
+            ));
+        }
+        if args.len() != 1 {
+            return Err(Diagnostic::new(
+                "E_CALL",
+                format!("`{}` expects 1 argument, found {}", name, args.len()),
+                span,
+            ));
+        }
+        match name {
+            "Some" => match expected {
+                Some(Type::Option(inner)) => {
+                    let inner = (**inner).clone();
+                    self.check_expr(&args[0], Some(&inner))?;
+                    Ok(Type::Option(Box::new(inner)))
+                }
+                Some(other) => Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!("expected `{}`, found `Some(...)`", other),
+                    span,
+                )),
+                None => {
+                    let inner = self.check_expr(&args[0], None)?;
+                    Ok(Type::Option(Box::new(inner)))
+                }
+            },
+            "Ok" => match expected {
+                Some(Type::Result(ok, err)) => {
+                    let ok = (**ok).clone();
+                    self.check_expr(&args[0], Some(&ok))?;
+                    Ok(Type::Result(Box::new(ok), err.clone()))
+                }
+                Some(other) => Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!("expected `{}`, found `Ok(...)`", other),
+                    span,
+                )),
+                None => Err(Diagnostic::new(
+                    "E_INFER",
+                    "cannot infer the error type of `Ok`",
+                    span,
+                )
+                .with_help(
+                    "add a type annotation, e.g. `let x: Result<Int, String> = Ok(1);`",
+                )),
+            },
+            "Err" => match expected {
+                Some(Type::Result(ok, err)) => {
+                    let err = (**err).clone();
+                    self.check_expr(&args[0], Some(&err))?;
+                    Ok(Type::Result(ok.clone(), Box::new(err)))
+                }
+                Some(other) => Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!("expected `{}`, found `Err(...)`", other),
+                    span,
+                )),
+                None => Err(Diagnostic::new(
+                    "E_INFER",
+                    "cannot infer the success type of `Err`",
+                    span,
+                )
+                .with_help(
+                    "add a type annotation, e.g. `let x: Result<Int, String> = Err(\"bad\");`",
+                )),
+            },
+            _ => unreachable!("unknown constructor"),
+        }
+    }
+
+    fn check_try(&mut self, inner: &Expr, span: Span) -> Result<Type, Diagnostic> {
+        let inner_ty = self.check_expr(inner, None)?;
+        let ret_ty = self.ret_type.clone();
+        match &inner_ty {
+            Type::Option(payload) => match &ret_ty {
+                Type::Option(_) => Ok((**payload).clone()),
+                other => Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!(
+                        "`?` on `Option<{}>` requires the enclosing function to return `Option<...>`, but it returns `{}`",
+                        payload, other
+                    ),
+                    span,
+                )),
+            },
+            Type::Result(ok, err) => match &ret_ty {
+                Type::Result(_, ret_err) if ret_err == err => Ok((**ok).clone()),
+                other => Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!(
+                        "`?` on `Result<{}, {}>` requires the enclosing function to return `Result<..., {}>`, but it returns `{}`",
+                        ok, err, err, other
+                    ),
+                    span,
+                )),
+            },
+            other => Err(Diagnostic::new(
+                "E_TYPE",
+                format!(
+                    "`?` expects `Option<T>` or `Result<T, E>`, found `{}`",
+                    other
+                ),
+                span,
+            )),
+        }
+    }
+
     fn check_field(
         &mut self,
         base: &Expr,
@@ -1306,6 +1525,38 @@ impl Checker {
                         ));
                     }
                 }
+                Type::Option(_) => {
+                    let mut missing = Vec::new();
+                    if !coverage.option_some {
+                        missing.push("`Some`");
+                    }
+                    if !coverage.option_none {
+                        missing.push("`None`");
+                    }
+                    if !missing.is_empty() {
+                        return Err(Diagnostic::new(
+                            "E_MATCH_NOT_EXHAUSTIVE",
+                            format!("non-exhaustive match: missing {}", missing.join(" and ")),
+                            span,
+                        ));
+                    }
+                }
+                Type::Result(_, _) => {
+                    let mut missing = Vec::new();
+                    if !coverage.result_ok {
+                        missing.push("`Ok`");
+                    }
+                    if !coverage.result_err {
+                        missing.push("`Err`");
+                    }
+                    if !missing.is_empty() {
+                        return Err(Diagnostic::new(
+                            "E_MATCH_NOT_EXHAUSTIVE",
+                            format!("non-exhaustive match: missing {}", missing.join(" and ")),
+                            span,
+                        ));
+                    }
+                }
                 other => {
                     return Err(Diagnostic::new(
                         "E_MATCH_NOT_EXHAUSTIVE",
@@ -1455,30 +1706,113 @@ impl Checker {
                     ));
                 }
                 for (arg_pat, pty) in args.iter().zip(vinfo.payload.iter()) {
-                    match &arg_pat.kind {
-                        PatternKind::Wildcard => {}
-                        PatternKind::Bind(name) => {
-                            if !bound.insert(name.clone()) {
-                                return Err(Diagnostic::new(
-                                    "E_MATCH",
-                                    format!("duplicate binding `{}` in pattern", name),
-                                    arg_pat.span,
-                                ));
-                            }
-                            let pty = pty.clone();
-                            self.declare_local(name, pty, false, arg_pat.span)?;
-                        }
-                        _ => {
-                            return Err(Diagnostic::new(
-                                "E_MATCH",
-                                "variant payload pattern must be `_` or a binding name",
-                                arg_pat.span,
-                            ));
-                        }
-                    }
+                    let pty = pty.clone();
+                    self.check_payload_pattern(arg_pat, &pty, bound)?;
                 }
                 Ok(())
             }
+            PatternKind::OptionSome(inner) => {
+                let Type::Option(payload) = scrut_ty else {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("option pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                };
+                if coverage.option_some {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        "duplicate match arm for `Some`",
+                        pat.span,
+                    ));
+                }
+                coverage.option_some = true;
+                let payload = (**payload).clone();
+                self.check_payload_pattern(inner, &payload, bound)
+            }
+            PatternKind::OptionNone => {
+                if !matches!(scrut_ty, Type::Option(_)) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("option pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                }
+                if coverage.option_none {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        "duplicate match arm for `None`",
+                        pat.span,
+                    ));
+                }
+                coverage.option_none = true;
+                Ok(())
+            }
+            PatternKind::ResultOk(inner) => {
+                let Type::Result(ok, _) = scrut_ty else {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("result pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                };
+                if coverage.result_ok {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        "duplicate match arm for `Ok`",
+                        pat.span,
+                    ));
+                }
+                coverage.result_ok = true;
+                let ok = (**ok).clone();
+                self.check_payload_pattern(inner, &ok, bound)
+            }
+            PatternKind::ResultErr(inner) => {
+                let Type::Result(_, err) = scrut_ty else {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("result pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                };
+                if coverage.result_err {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        "duplicate match arm for `Err`",
+                        pat.span,
+                    ));
+                }
+                coverage.result_err = true;
+                let err = (**err).clone();
+                self.check_payload_pattern(inner, &err, bound)
+            }
+        }
+    }
+
+    fn check_payload_pattern(
+        &mut self,
+        pat: &Pattern,
+        payload_ty: &Type,
+        bound: &mut HashSet<String>,
+    ) -> Result<(), Diagnostic> {
+        match &pat.kind {
+            PatternKind::Wildcard => Ok(()),
+            PatternKind::Bind(name) => {
+                if !bound.insert(name.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("duplicate binding `{}` in pattern", name),
+                        pat.span,
+                    ));
+                }
+                let ty = payload_ty.clone();
+                self.declare_local(name, ty, false, pat.span)
+            }
+            _ => Err(Diagnostic::new(
+                "E_MATCH",
+                "payload pattern must be `_` or a binding name",
+                pat.span,
+            )),
         }
     }
 }

@@ -255,6 +255,24 @@ impl Parser {
                 kind: TypeExprKind::List(Box::new(inner)),
                 span: name_span.join(end.span),
             })
+        } else if name == "Option" && self.at(&TokenKind::Lt) {
+            self.advance();
+            let inner = self.parse_type()?;
+            let end = self.expect(TokenKind::Gt, "`>`")?;
+            Ok(TypeExpr {
+                kind: TypeExprKind::Option(Box::new(inner)),
+                span: name_span.join(end.span),
+            })
+        } else if name == "Result" && self.at(&TokenKind::Lt) {
+            self.advance();
+            let ok = self.parse_type()?;
+            self.expect(TokenKind::Comma, "`,` between Result type arguments")?;
+            let err = self.parse_type()?;
+            let end = self.expect(TokenKind::Gt, "`>`")?;
+            Ok(TypeExpr {
+                kind: TypeExprKind::Result(Box::new(ok), Box::new(err)),
+                span: name_span.join(end.span),
+            })
         } else {
             Ok(TypeExpr {
                 kind: TypeExprKind::Named(name),
@@ -616,6 +634,10 @@ impl Parser {
                     },
                     span,
                 );
+            } else if self.at(&TokenKind::Question) {
+                let end = self.advance().span;
+                let span = expr.span.join(end);
+                expr = self.mk(ExprKind::Try(Box::new(expr)), span);
             } else {
                 break;
             }
@@ -855,6 +877,41 @@ impl Parser {
                     return Ok(Pattern {
                         kind: PatternKind::Wildcard,
                         span,
+                    });
+                }
+                if name == "None" {
+                    if self.at(&TokenKind::LParen) {
+                        return Err(Diagnostic::new(
+                            "E_SYNTAX",
+                            "`None` pattern does not take a payload",
+                            span,
+                        ));
+                    }
+                    return Ok(Pattern {
+                        kind: PatternKind::OptionNone,
+                        span,
+                    });
+                }
+                if name == "Some" || name == "Ok" || name == "Err" {
+                    if !self.at(&TokenKind::LParen) {
+                        return Err(Diagnostic::new(
+                            "E_SYNTAX",
+                            format!("`{}` pattern requires a payload, e.g. `{}(x)`", name, name),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    let inner = self.parse_pattern()?;
+                    let end = self.expect(TokenKind::RParen, "`)`")?.span;
+                    let kind = match name.as_str() {
+                        "Some" => PatternKind::OptionSome(Box::new(inner)),
+                        "Ok" => PatternKind::ResultOk(Box::new(inner)),
+                        "Err" => PatternKind::ResultErr(Box::new(inner)),
+                        _ => unreachable!(),
+                    };
+                    return Ok(Pattern {
+                        kind,
+                        span: span.join(end),
                     });
                 }
                 if self.at(&TokenKind::Dot) {
