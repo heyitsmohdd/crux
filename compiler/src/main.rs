@@ -3,6 +3,7 @@ mod checker;
 mod codegen_go;
 mod diag;
 mod lexer;
+mod modules;
 mod parser;
 mod types;
 
@@ -12,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
 use ast::Program;
 use checker::Checked;
-use diag::{render_json_diags, render_pretty, Diagnostic};
+use diag::{render_json_diags, render_pretty, Diagnostic, SourceFile};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -92,7 +94,7 @@ fn cmd_check(args: &[String]) -> i32 {
             return 1;
         }
     };
-    match check_source(&source) {
+    match load_and_check(path, &source) {
         Ok(_) => {
             if json {
                 println!("[]");
@@ -101,17 +103,18 @@ fn cmd_check(args: &[String]) -> i32 {
             }
             0
         }
-        Err(d) => {
+        Err((files, d)) => {
             if json {
-                println!("{}", render_json_diags(path, &source, &[d]));
+                println!("{}", json_diag_for_files(&files, &d));
             } else {
-                eprint!("{}", render_pretty(path, &source, &d));
+                report_diag_files(&files, &d);
             }
             1
         }
     }
 }
 
+#[cfg(test)]
 fn check_source(source: &str) -> Result<(Program, Checked), Diagnostic> {
     let tokens = lexer::Lexer::new(source).tokenize()?;
     let program = parser::Parser::new(tokens).parse()?;
@@ -119,8 +122,36 @@ fn check_source(source: &str) -> Result<(Program, Checked), Diagnostic> {
     Ok((program, checked))
 }
 
-fn report_diag(path: &str, source: &str, d: &Diagnostic) {
-    eprint!("{}", render_pretty(path, source, d));
+fn load_and_check(
+    path: &str,
+    source: &str,
+) -> Result<(modules::Project, Checked), (Vec<SourceFile>, Diagnostic)> {
+    let project = modules::load_project(path, source).map_err(|e| (e.files, e.diag))?;
+    let checked = checker::check(&project.program).map_err(|d| (project.files.clone(), d))?;
+    Ok((project, checked))
+}
+
+fn source_for_diag<'a>(files: &'a [SourceFile], d: &Diagnostic) -> Option<&'a SourceFile> {
+    files
+        .get(d.span.file as usize)
+        .or_else(|| files.first())
+}
+
+fn report_diag_files(files: &[SourceFile], d: &Diagnostic) {
+    if let Some(f) = source_for_diag(files, d) {
+        eprint!("{}", render_pretty(&f.path, &f.source, d));
+    } else {
+        eprint!("{}", render_pretty("<input>", "", d));
+    }
+}
+
+fn json_diag_for_files(files: &[SourceFile], d: &Diagnostic) -> String {
+    let diag = d.clone();
+    if let Some(f) = source_for_diag(files, d) {
+        render_json_diags(&f.path, &f.source, &[diag])
+    } else {
+        render_json_diags("<input>", "", &[diag])
+    }
 }
 
 fn cmd_run(args: &[String]) -> i32 {
@@ -153,17 +184,21 @@ fn cmd_run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let (program, checked) = match check_source(&source) {
+    let (project, checked) = match load_and_check(&path, &source) {
         Ok(v) => v,
-        Err(d) => {
-            report_diag(&path, &source, &d);
+        Err((files, d)) => {
+            report_diag_files(&files, &d);
             return 1;
         }
     };
-    let go_src = match codegen_go::generate_program(&program, &checked, &path, &source) {
+    let go_src = match codegen_go::generate_program_with_files(
+        &project.program,
+        &checked,
+        &project.files,
+    ) {
         Ok(s) => s,
         Err(d) => {
-            report_diag(&path, &source, &d);
+            report_diag_files(&project.files, &d);
             return 1;
         }
     };
@@ -238,17 +273,21 @@ fn cmd_build(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let (program, checked) = match check_source(&source) {
+    let (project, checked) = match load_and_check(&path, &source) {
         Ok(v) => v,
-        Err(d) => {
-            report_diag(&path, &source, &d);
+        Err((files, d)) => {
+            report_diag_files(&files, &d);
             return 1;
         }
     };
-    let go_src = match codegen_go::generate_program(&program, &checked, &path, &source) {
+    let go_src = match codegen_go::generate_program_with_files(
+        &project.program,
+        &checked,
+        &project.files,
+    ) {
         Ok(s) => s,
         Err(d) => {
-            report_diag(&path, &source, &d);
+            report_diag_files(&project.files, &d);
             return 1;
         }
     };
@@ -309,17 +348,21 @@ fn cmd_test(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let (program, checked) = match check_source(&source) {
+    let (project, checked) = match load_and_check(path, &source) {
         Ok(v) => v,
-        Err(d) => {
-            report_diag(path, &source, &d);
+        Err((files, d)) => {
+            report_diag_files(&files, &d);
             return 1;
         }
     };
-    let go_src = match codegen_go::generate_tests(&program, &checked, path, &source) {
+    let go_src = match codegen_go::generate_tests_with_files(
+        &project.program,
+        &checked,
+        &project.files,
+    ) {
         Ok(s) => s,
         Err(d) => {
-            report_diag(path, &source, &d);
+            report_diag_files(&project.files, &d);
             return 1;
         }
     };

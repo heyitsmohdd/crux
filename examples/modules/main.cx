@@ -1,0 +1,16 @@
+import "math"
+
+fn label(shape: math.Shape) -> String {
+    match shape {
+        math.Shape.Circle(r) => "circle:" + str(r),
+        math.Shape.Rect(w, h) => "rect:" + str(w) + "x" + str(h),
+        math.Shape.Empty => "empty",
+    }
+}
+
+fn main() {
+    let p = math.Point { x: 2, y: 3 };
+    let shape = math.Shape.Rect(4, 5);
+    println("point", math.add(p.x, p.y));
+    println("area", math.area(shape), label(shape), label(math.Shape.Circle(2)));
+}

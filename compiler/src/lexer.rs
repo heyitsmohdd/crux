@@ -8,6 +8,7 @@ pub struct Token {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
+    Import,
     Fn,
     Struct,
     Enum,
@@ -322,6 +323,7 @@ impl<'a> Lexer<'a> {
             ));
         }
         let kind = match text {
+            "import" => TokenKind::Import,
             "fn" => TokenKind::Fn,
             "struct" => TokenKind::Struct,
             "enum" => TokenKind::Enum,

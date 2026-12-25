@@ -1,13 +1,26 @@
 use crate::ast::*;
 use crate::checker::Checked;
-use crate::diag::{line_of, Diagnostic, Span};
+use crate::diag::{line_of, Diagnostic, SourceFile, Span};
 use crate::types::{is_builtin, is_constructor, Type};
 
+#[allow(dead_code)]
 pub fn generate_program(
     program: &Program,
     checked: &Checked,
     file: &str,
     source: &str,
+) -> Result<String, Diagnostic> {
+    let files = [SourceFile {
+        path: file.to_string(),
+        source: source.to_string(),
+    }];
+    generate_program_with_files(program, checked, &files)
+}
+
+pub fn generate_program_with_files(
+    program: &Program,
+    checked: &Checked,
+    files: &[SourceFile],
 ) -> Result<String, Diagnostic> {
     if !checked.has_main {
         return Err(Diagnostic::new(
@@ -16,14 +29,27 @@ pub fn generate_program(
             Span::new(0, 0),
         ));
     }
-    generate(program, checked, file, source, false)
+    generate(program, checked, files, false)
 }
 
+#[allow(dead_code)]
 pub fn generate_tests(
     program: &Program,
     checked: &Checked,
     file: &str,
     source: &str,
+) -> Result<String, Diagnostic> {
+    let files = [SourceFile {
+        path: file.to_string(),
+        source: source.to_string(),
+    }];
+    generate_tests_with_files(program, checked, &files)
+}
+
+pub fn generate_tests_with_files(
+    program: &Program,
+    checked: &Checked,
+    files: &[SourceFile],
 ) -> Result<String, Diagnostic> {
     if !checked.has_tests {
         return Err(Diagnostic::new(
@@ -32,22 +58,20 @@ pub fn generate_tests(
             Span::new(0, 0),
         ));
     }
-    generate(program, checked, file, source, true)
+    generate(program, checked, files, true)
 }
 
 fn generate(
     program: &Program,
     checked: &Checked,
-    file: &str,
-    source: &str,
+    files: &[SourceFile],
     include_tests: bool,
 ) -> Result<String, Diagnostic> {
     let need_option_result = checked_uses_option_result(checked);
     let mut gen = GoGen {
         program,
         checked,
-        file,
-        source,
+        files,
         out: String::new(),
         tmp_counter: 0,
         use_fmt: need_option_result,
@@ -134,8 +158,7 @@ fn generate(
 struct GoGen<'a> {
     program: &'a Program,
     checked: &'a Checked,
-    file: &'a str,
-    source: &'a str,
+    files: &'a [SourceFile],
     out: String,
     tmp_counter: usize,
     use_fmt: bool,
@@ -261,6 +284,13 @@ fn go_keyword_or_predeclared(name: &str) -> bool {
 }
 
 fn go_ident(name: &str) -> String {
+    if let Some((module, member)) = name.split_once('.') {
+        let module: String = module
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect();
+        return format!("__cx_mod_{}__{}", module, go_ident(member));
+    }
     if go_keyword_or_predeclared(name) {
         format!("__cx_id_{}", name)
     } else {
@@ -320,6 +350,16 @@ fn is_simple(expr: &Expr) -> bool {
 }
 
 impl<'a> GoGen<'a> {
+    fn span_location(&self, span: Span) -> (String, usize) {
+        if let Some(file) = self.files.get(span.file as usize) {
+            (file.path.clone(), line_of(&file.source, span.start))
+        } else if let Some(file) = self.files.first() {
+            (file.path.clone(), line_of(&file.source, span.start))
+        } else {
+            ("<input>".to_string(), 1)
+        }
+    }
+
     fn emit(&mut self, indent: usize, s: &str) {
         for _ in 0..indent {
             self.out.push_str("    ");
@@ -792,8 +832,8 @@ impl<'a> GoGen<'a> {
                     }
                     "assert" => {
                         self.need_assert = true;
-                        let line = line_of(self.source, span.start);
-                        let where_str = format!("{}:{}", self.file, line);
+                        let (file, line) = self.span_location(span);
+                        let where_str = format!("{}:{}", file, line);
                         Ok(format!(
                             "__cx_assert({}, {})",
                             vals[0],
@@ -1167,7 +1207,7 @@ impl<'a> GoGen<'a> {
                 Item::Fn(f) => go_ident(&f.name) == candidate && f.name != "main",
                 Item::Struct(s) => go_ident(&s.name) == candidate,
                 Item::Enum(e) => go_ident(&e.name) == candidate,
-                Item::Test(_) => false,
+                Item::Test(_) | Item::Import(_) => false,
             });
             if collides {
                 candidate.push('X');

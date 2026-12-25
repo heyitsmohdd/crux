@@ -22,7 +22,7 @@ fn main() {
 }`
 
 const TOKEN_RULES = [
-  { regex: /\b(fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\b/g, cls: 'kw' },
+  { regex: /\b(import|fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\b/g, cls: 'kw' },
   { regex: /\b(Int|Float|Bool|String|List|Option|Result)\b/g, cls: 'type' },
   { regex: /\b(Some|None|Ok|Err|println|print|eprintln|len|str|assert|now_ms|sleep)\b/g, cls: 'fn' },
   { regex: /"[^"]*"/g, cls: 'str' },

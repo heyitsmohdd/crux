@@ -16,7 +16,7 @@ export default function Hero() {
 
         <p className={styles.sub}>
           A fast, batteries-included language compiled to Go.<br />
-          Enums, exhaustive match, Option/Result, and clear diagnostics out of the box.
+          Enums, exhaustive match, Option/Result, modules, and clear diagnostics out of the box.
         </p>
 
         <InstallTabs />
