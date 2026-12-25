@@ -1,194 +1,459 @@
-use thiserror::Error;
+use crate::diag::{Diagnostic, Span};
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum TT {
-    Agent, Capabilities, Intent,
-    Using, Budget, Terminate,
-    When, Memory, Working,
-    Longterm, Episodic, Parallel,
-    Return, Run, Transaction,
-    Or, And, Confidence,
-    Uncertain, Tokens,
-    Ident, Str, Number, Float,
-    LBrace, RBrace, LBracket, RBracket,
-    LParen, RParen, Lt, Gt,
-    Colon, Comma, Dot, Arrow,
-    Equals, GtEq, LtEq, At,
+#[derive(Clone, Debug, PartialEq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TokenKind {
+    Fn,
+    Struct,
+    Enum,
+    Let,
+    Mut,
+    If,
+    Else,
+    While,
+    For,
+    In,
+    Return,
+    Match,
+    Test,
+    True,
+    False,
+    Ident(String),
+    Int(i64),
+    Float(f64),
+    Str(String),
+
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    EqEq,
+    BangEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    AndAnd,
+    OrOr,
+    Bang,
+    Eq,
+    Arrow,
+    FatArrow,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Semi,
+    Dot,
     Eof,
 }
 
-#[derive(Debug, Clone)]
-pub struct Token {
-    pub tt: TT,
-    pub value: String,
-    pub line: usize,
-}
-
-#[derive(Error, Debug)]
-#[error("Line {line}: {msg}")]
-pub struct LexError {
-    pub line: usize,
-    pub msg: String,
-}
-
-pub struct Lexer {
-    source: Vec<char>,
+pub struct Lexer<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
     pos: usize,
-    line: usize,
 }
 
-impl Lexer {
-    pub fn new(source: &str) -> Self {
-        Self { source: source.chars().collect(), pos: 0, line: 1 }
-    }
-
-    fn peek(&self, offset: usize) -> char {
-        self.source.get(self.pos + offset).copied().unwrap_or('\0')
-    }
-
-    fn advance(&mut self) -> char {
-        let ch = self.source[self.pos];
-        self.pos += 1;
-        if ch == '\n' { self.line += 1; }
-        ch
-    }
-
-    fn skip_whitespace_and_comments(&mut self) {
-        loop {
-            let ch = self.peek(0);
-            if matches!(ch, ' ' | '\t' | '\r' | '\n') {
-                self.advance();
-            } else if ch == '/' && self.peek(1) == '/' {
-                while self.pos < self.source.len() && self.peek(0) != '\n' {
-                    self.advance();
-                }
-            } else {
-                break;
-            }
+impl<'a> Lexer<'a> {
+    pub fn new(src: &'a str) -> Self {
+        Lexer {
+            src,
+            bytes: src.as_bytes(),
+            pos: 0,
         }
     }
 
-    fn read_string(&mut self) -> Result<String, LexError> {
-        self.advance();
-        let mut result = String::new();
-        while self.pos < self.source.len() && self.peek(0) != '"' {
-            result.push(self.advance());
-        }
-        if self.pos >= self.source.len() {
-            return Err(LexError { line: self.line, msg: "unterminated string".into() });
-        }
-        self.advance();
-        Ok(result)
-    }
-
-    fn read_number(&mut self) -> (String, bool) {
-        let mut result = String::new();
-        let mut is_float = false;
-        while self.pos < self.source.len() {
-            let ch = self.peek(0);
-            if ch.is_ascii_digit() || ch == '.' || ch == '_' {
-                self.advance();
-                if ch == '.' { is_float = true; }
-                if ch != '_' { result.push(ch); }
-            } else {
-                break;
-            }
-        }
-        (result, is_float)
-    }
-
-    fn read_ident(&mut self) -> String {
-        let mut result = String::new();
-        while self.pos < self.source.len() {
-            let ch = self.peek(0);
-            if ch.is_alphanumeric() || ch == '_' {
-                result.push(self.advance());
-            } else {
-                break;
-            }
-        }
-        result
-    }
-
-    fn keyword(s: &str) -> Option<TT> {
-        match s {
-            "agent"       => Some(TT::Agent),
-            "capabilities"=> Some(TT::Capabilities),
-            "intent"      => Some(TT::Intent),
-            "using"       => Some(TT::Using),
-            "budget"      => Some(TT::Budget),
-            "terminate"   => Some(TT::Terminate),
-            "when"        => Some(TT::When),
-            "memory"      => Some(TT::Memory),
-            "working"     => Some(TT::Working),
-            "longterm"    => Some(TT::Longterm),
-            "episodic"    => Some(TT::Episodic),
-            "parallel"    => Some(TT::Parallel),
-            "return"      => Some(TT::Return),
-            "run"         => Some(TT::Run),
-            "transaction" => Some(TT::Transaction),
-            "or"          => Some(TT::Or),
-            "and"         => Some(TT::And),
-            "confidence"  => Some(TT::Confidence),
-            "Uncertain"   => Some(TT::Uncertain),
-            "tokens"      => Some(TT::Tokens),
-            _             => None,
-        }
-    }
-
-    pub fn tokenize(&mut self) -> Result<Vec<Token>, LexError> {
+    pub fn tokenize(mut self) -> Result<Vec<Token>, Diagnostic> {
         let mut tokens = Vec::new();
         loop {
-            self.skip_whitespace_and_comments();
-            if self.pos >= self.source.len() { break; }
-
-            let ch = self.peek(0);
-            let ln = self.line;
-
-            let tok = match ch {
-                '"' => {
-                    let s = self.read_string()?;
-                    Token { tt: TT::Str, value: s, line: ln }
-                }
-                c if c.is_ascii_digit() => {
-                    let (val, is_float) = self.read_number();
-                    Token { tt: if is_float { TT::Float } else { TT::Number }, value: val, line: ln }
-                }
-                c if c.is_alphabetic() || c == '_' => {
-                    let ident = self.read_ident();
-                    let tt = Self::keyword(&ident).unwrap_or(TT::Ident);
-                    Token { tt, value: ident, line: ln }
-                }
-                '-' if self.peek(1) == '>' => {
-                    self.advance(); self.advance();
-                    Token { tt: TT::Arrow, value: "->".into(), line: ln }
-                }
-                '>' if self.peek(1) == '=' => {
-                    self.advance(); self.advance();
-                    Token { tt: TT::GtEq, value: ">=".into(), line: ln }
-                }
-                '<' if self.peek(1) == '=' => {
-                    self.advance(); self.advance();
-                    Token { tt: TT::LtEq, value: "<=".into(), line: ln }
-                }
-                '>' => { self.advance(); Token { tt: TT::Gt,       value: ">".into(), line: ln } }
-                '<' => { self.advance(); Token { tt: TT::Lt,       value: "<".into(), line: ln } }
-                '{' => { self.advance(); Token { tt: TT::LBrace,   value: "{".into(), line: ln } }
-                '}' => { self.advance(); Token { tt: TT::RBrace,   value: "}".into(), line: ln } }
-                '[' => { self.advance(); Token { tt: TT::LBracket, value: "[".into(), line: ln } }
-                ']' => { self.advance(); Token { tt: TT::RBracket, value: "]".into(), line: ln } }
-                '(' => { self.advance(); Token { tt: TT::LParen,   value: "(".into(), line: ln } }
-                ')' => { self.advance(); Token { tt: TT::RParen,   value: ")".into(), line: ln } }
-                ':' => { self.advance(); Token { tt: TT::Colon,    value: ":".into(), line: ln } }
-                ',' => { self.advance(); Token { tt: TT::Comma,    value: ",".into(), line: ln } }
-                '.' => { self.advance(); Token { tt: TT::Dot,      value: ".".into(), line: ln } }
-                '@' => { self.advance(); Token { tt: TT::At,       value: "@".into(), line: ln } }
-                '=' => { self.advance(); Token { tt: TT::Equals,   value: "=".into(), line: ln } }
-                _ => return Err(LexError { line: ln, msg: format!("unknown character '{ch}'") }),
-            };
-            tokens.push(tok);
+            self.skip_trivia()?;
+            let start = self.pos;
+            if self.pos >= self.bytes.len() {
+                tokens.push(Token {
+                    kind: TokenKind::Eof,
+                    span: Span::new(start, start),
+                });
+                break;
+            }
+            let kind = self.lex_token()?;
+            tokens.push(Token {
+                kind,
+                span: Span::new(start, self.pos),
+            });
         }
-        tokens.push(Token { tt: TT::Eof, value: String::new(), line: self.line });
         Ok(tokens)
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(self.pos + offset).copied()
+    }
+
+    fn bump(&mut self) -> Option<u8> {
+        let b = self.peek()?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    fn skip_trivia(&mut self) -> Result<(), Diagnostic> {
+        loop {
+            match self.peek() {
+                Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => {
+                    self.pos += 1;
+                }
+                Some(b'/') if self.peek_at(1) == Some(b'/') => {
+                    self.pos += 2;
+                    while let Some(b) = self.peek() {
+                        if b == b'\n' {
+                            break;
+                        }
+                        self.pos += 1;
+                    }
+                }
+                Some(b'/') if self.peek_at(1) == Some(b'*') => {
+                    let start = self.pos;
+                    self.pos += 2;
+                    let mut closed = false;
+                    while self.pos < self.bytes.len() {
+                        if self.peek() == Some(b'*') && self.peek_at(1) == Some(b'/') {
+                            self.pos += 2;
+                            closed = true;
+                            break;
+                        }
+                        self.pos += 1;
+                    }
+                    if !closed {
+                        return Err(Diagnostic::new(
+                            "E_LEX",
+                            "unterminated block comment",
+                            Span::new(start, self.pos),
+                        ));
+                    }
+                }
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    fn lex_token(&mut self) -> Result<TokenKind, Diagnostic> {
+        let start = self.pos;
+        let b = self.bytes[self.pos];
+        match b {
+            b'0'..=b'9' => self.lex_number(),
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.lex_ident(),
+            b'"' => self.lex_string(),
+            b'+' => {
+                self.pos += 1;
+                Ok(TokenKind::Plus)
+            }
+            b'-' => {
+                self.pos += 1;
+                if self.peek() == Some(b'>') {
+                    self.pos += 1;
+                    Ok(TokenKind::Arrow)
+                } else {
+                    Ok(TokenKind::Minus)
+                }
+            }
+            b'*' => {
+                self.pos += 1;
+                Ok(TokenKind::Star)
+            }
+            b'/' => {
+                self.pos += 1;
+                Ok(TokenKind::Slash)
+            }
+            b'%' => {
+                self.pos += 1;
+                Ok(TokenKind::Percent)
+            }
+            b'(' => {
+                self.pos += 1;
+                Ok(TokenKind::LParen)
+            }
+            b')' => {
+                self.pos += 1;
+                Ok(TokenKind::RParen)
+            }
+            b'{' => {
+                self.pos += 1;
+                Ok(TokenKind::LBrace)
+            }
+            b'}' => {
+                self.pos += 1;
+                Ok(TokenKind::RBrace)
+            }
+            b'[' => {
+                self.pos += 1;
+                Ok(TokenKind::LBracket)
+            }
+            b']' => {
+                self.pos += 1;
+                Ok(TokenKind::RBracket)
+            }
+            b',' => {
+                self.pos += 1;
+                Ok(TokenKind::Comma)
+            }
+            b':' => {
+                self.pos += 1;
+                Ok(TokenKind::Colon)
+            }
+            b';' => {
+                self.pos += 1;
+                Ok(TokenKind::Semi)
+            }
+            b'.' => {
+                self.pos += 1;
+                Ok(TokenKind::Dot)
+            }
+            b'=' => {
+                self.pos += 1;
+                match self.peek() {
+                    Some(b'=') => {
+                        self.pos += 1;
+                        Ok(TokenKind::EqEq)
+                    }
+                    Some(b'>') => {
+                        self.pos += 1;
+                        Ok(TokenKind::FatArrow)
+                    }
+                    _ => Ok(TokenKind::Eq),
+                }
+            }
+            b'!' => {
+                self.pos += 1;
+                if self.peek() == Some(b'=') {
+                    self.pos += 1;
+                    Ok(TokenKind::BangEq)
+                } else {
+                    Ok(TokenKind::Bang)
+                }
+            }
+            b'<' => {
+                self.pos += 1;
+                if self.peek() == Some(b'=') {
+                    self.pos += 1;
+                    Ok(TokenKind::Le)
+                } else {
+                    Ok(TokenKind::Lt)
+                }
+            }
+            b'>' => {
+                self.pos += 1;
+                if self.peek() == Some(b'=') {
+                    self.pos += 1;
+                    Ok(TokenKind::Ge)
+                } else {
+                    Ok(TokenKind::Gt)
+                }
+            }
+            b'&' => {
+                self.pos += 1;
+                if self.peek() == Some(b'&') {
+                    self.pos += 1;
+                    Ok(TokenKind::AndAnd)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_LEX",
+                        "unexpected character `&` (did you mean `&&`?)",
+                        Span::new(start, self.pos),
+                    ))
+                }
+            }
+            b'|' => {
+                self.pos += 1;
+                if self.peek() == Some(b'|') {
+                    self.pos += 1;
+                    Ok(TokenKind::OrOr)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_LEX",
+                        "unexpected character `|` (did you mean `||`?)",
+                        Span::new(start, self.pos),
+                    ))
+                }
+            }
+            _ => {
+                let ch = self.src[self.pos..].chars().next().unwrap_or('?');
+                self.pos += ch.len_utf8();
+                Err(Diagnostic::new(
+                    "E_LEX",
+                    format!("unexpected character `{}`", ch),
+                    Span::new(start, self.pos),
+                ))
+            }
+        }
+    }
+
+    fn lex_ident(&mut self) -> Result<TokenKind, Diagnostic> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || b == b'_' {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let text = &self.src[start..self.pos];
+        if text.starts_with("__") {
+            return Err(Diagnostic::new(
+                "E_RESERVED_IDENT",
+                format!("identifier `{}` is reserved; names may not start with `__`", text),
+                Span::new(start, self.pos),
+            ));
+        }
+        let kind = match text {
+            "fn" => TokenKind::Fn,
+            "struct" => TokenKind::Struct,
+            "enum" => TokenKind::Enum,
+            "let" => TokenKind::Let,
+            "mut" => TokenKind::Mut,
+            "if" => TokenKind::If,
+            "else" => TokenKind::Else,
+            "while" => TokenKind::While,
+            "for" => TokenKind::For,
+            "in" => TokenKind::In,
+            "return" => TokenKind::Return,
+            "match" => TokenKind::Match,
+            "test" => TokenKind::Test,
+            "true" => TokenKind::True,
+            "false" => TokenKind::False,
+            other => TokenKind::Ident(other.to_string()),
+        };
+        Ok(kind)
+    }
+
+    fn lex_number(&mut self) -> Result<TokenKind, Diagnostic> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() || b == b'_' {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let int_end = self.pos;
+        let mut is_float = false;
+        if self.peek() == Some(b'.')
+            && self.peek_at(1).map(|b| b.is_ascii_digit()).unwrap_or(false)
+        {
+            is_float = true;
+            self.pos += 1;
+            while let Some(b) = self.peek() {
+                if b.is_ascii_digit() || b == b'_' {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        let raw = &self.src[start..self.pos];
+        let clean: String = raw.chars().filter(|c| *c != '_').collect();
+        if clean.is_empty() || clean == "." {
+            return Err(Diagnostic::new(
+                "E_LEX",
+                "malformed number literal",
+                Span::new(start, self.pos),
+            ));
+        }
+        if is_float {
+            let v: f64 = clean.parse().map_err(|_| {
+                Diagnostic::new(
+                    "E_LEX",
+                    format!("invalid float literal `{}`", raw),
+                    Span::new(start, self.pos),
+                )
+            })?;
+            if !v.is_finite() {
+                return Err(Diagnostic::new(
+                    "E_LEX",
+                    format!("float literal `{}` is out of range", raw),
+                    Span::new(start, self.pos),
+                ));
+            }
+            Ok(TokenKind::Float(v))
+        } else {
+            let _ = int_end;
+            let v: i64 = clean.parse().map_err(|_| {
+                Diagnostic::new(
+                    "E_LEX",
+                    format!("integer literal `{}` is out of range for Int", raw),
+                    Span::new(start, self.pos),
+                )
+            })?;
+            Ok(TokenKind::Int(v))
+        }
+    }
+
+    fn lex_string(&mut self) -> Result<TokenKind, Diagnostic> {
+        let start = self.pos;
+        self.pos += 1; // opening quote
+        let mut out = String::new();
+        loop {
+            let Some(b) = self.peek() else {
+                return Err(Diagnostic::new(
+                    "E_LEX",
+                    "unterminated string literal",
+                    Span::new(start, self.pos),
+                ));
+            };
+            match b {
+                b'"' => {
+                    self.pos += 1;
+                    return Ok(TokenKind::Str(out));
+                }
+                b'\n' | b'\r' => {
+                    return Err(Diagnostic::new(
+                        "E_LEX",
+                        "unterminated string literal",
+                        Span::new(start, self.pos),
+                    ));
+                }
+                b'\\' => {
+                    self.pos += 1;
+                    let Some(esc) = self.bump() else {
+                        return Err(Diagnostic::new(
+                            "E_LEX",
+                            "unterminated string literal",
+                            Span::new(start, self.pos),
+                        ));
+                    };
+                    match esc {
+                        b'n' => out.push('\n'),
+                        b't' => out.push('\t'),
+                        b'r' => out.push('\r'),
+                        b'\\' => out.push('\\'),
+                        b'"' => out.push('"'),
+                        b'0' => out.push('\0'),
+                        other => {
+                            return Err(Diagnostic::new(
+                                "E_LEX",
+                                format!("invalid escape sequence `\\{}`", other as char),
+                                Span::new(self.pos - 2, self.pos),
+                            ));
+                        }
+                    }
+                }
+                _ => {
+                    let ch = self.src[self.pos..].chars().next().unwrap();
+                    self.pos += ch.len_utf8();
+                    out.push(ch);
+                }
+            }
+        }
     }
 }

@@ -6,17 +6,17 @@ export default function Hero() {
     <section className={styles.hero}>
       <div className={styles.inner}>
         <div className={styles.badge}>
-          <span className={styles.badgeLabel}>v0.3</span>
-          Rust compiler. v1 rewrite in progress.
+          <span className={styles.badgeLabel}>v0.1</span>
+          Early vertical slice.
         </div>
 
         <h1 className={styles.headline}>
-          A language<br />for AI agents.
+          Go-simple.<br />With sum types.
         </h1>
 
         <p className={styles.sub}>
-          Compile-time capability checking. Probabilistic types.<br />
-          Bad agents are caught before they run.
+          A fast, batteries-included language compiled to Go.<br />
+          Enums, exhaustive match, and clear diagnostics out of the box.
         </p>
 
         <InstallTabs />

@@ -1,5 +1,0 @@
-crux 1;
-
-fn broken(x: Int) -> Int needs {} {
-  return "not an int";
-}

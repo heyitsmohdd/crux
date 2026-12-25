@@ -1,763 +1,1484 @@
 use std::collections::{HashMap, HashSet};
-use colored::Colorize;
-use thiserror::Error;
-use crate::nodes::*;
 
-#[derive(Error, Debug)]
-#[error("{0}")]
-pub struct CheckError(pub String);
+use crate::ast::*;
+use crate::diag::{Diagnostic, Span};
+use crate::types::{is_builtin, Type};
 
-#[derive(Debug, Clone)]
-pub struct InferredType {
+#[derive(Clone, Debug)]
+pub struct FnSig {
+    pub params: Vec<(String, Type)>,
+    pub ret: Type,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructInfo {
+    pub fields: Vec<(String, Type)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct VariantInfo {
     pub name: String,
-    pub confidence: f64,
+    pub payload: Vec<Type>,
 }
 
-impl InferredType {
-    fn new(name: &str, confidence: f64) -> Self {
-        Self { name: name.into(), confidence }
+#[derive(Clone, Debug)]
+pub struct EnumInfo {
+    pub variants: Vec<VariantInfo>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Checked {
+    pub types: Vec<Type>,
+    pub fn_sigs: HashMap<String, FnSig>,
+    pub structs: HashMap<String, StructInfo>,
+    pub enums: HashMap<String, EnumInfo>,
+    pub has_tests: bool,
+    pub has_main: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Local {
+    ty: Type,
+    mutable: bool,
+}
+
+#[derive(Default)]
+struct Coverage {
+    catch_all: bool,
+    variants: HashSet<String>,
+    bools: HashSet<bool>,
+    ints: HashSet<i64>,
+    strings: HashSet<String>,
+}
+
+pub fn check(program: &Program) -> Result<Checked, Diagnostic> {
+    let mut struct_names: HashSet<String> = HashSet::new();
+    let mut enum_names: HashSet<String> = HashSet::new();
+    let mut top_names: HashMap<String, Span> = HashMap::new();
+    let mut test_names: HashSet<String> = HashSet::new();
+    let mut has_tests = false;
+    let mut has_main = false;
+
+    for item in &program.items {
+        match item {
+            Item::Struct(s) => {
+                declare_top(&s.name, s.name_span, &mut top_names)?;
+                struct_names.insert(s.name.clone());
+            }
+            Item::Enum(e) => {
+                declare_top(&e.name, e.name_span, &mut top_names)?;
+                enum_names.insert(e.name.clone());
+            }
+            Item::Fn(f) => {
+                declare_top(&f.name, f.name_span, &mut top_names)?;
+                if f.name == "main" {
+                    has_main = true;
+                }
+            }
+            Item::Test(t) => {
+                has_tests = true;
+                if !test_names.insert(t.name.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        format!("duplicate test name `{}`", t.name),
+                        t.name_span,
+                    ));
+                }
+            }
+        }
     }
+
+    let mut structs: HashMap<String, StructInfo> = HashMap::new();
+    for item in &program.items {
+        if let Item::Struct(s) = item {
+            let mut field_names = HashSet::new();
+            let mut fields = Vec::new();
+            for f in &s.fields {
+                if f.name == "_" {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        "`_` cannot be used as a field name",
+                        f.name_span,
+                    ));
+                }
+                if !field_names.insert(f.name.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("duplicate field `{}` in struct `{}`", f.name, s.name),
+                        f.name_span,
+                    ));
+                }
+                let ty = resolve_type(&f.ty, &struct_names, &enum_names)?;
+                fields.push((f.name.clone(), ty));
+            }
+            structs.insert(s.name.clone(), StructInfo { fields });
+        }
+    }
+
+    let mut enums: HashMap<String, EnumInfo> = HashMap::new();
+    for item in &program.items {
+        if let Item::Enum(e) = item {
+            let mut variant_names = HashSet::new();
+            let mut variants = Vec::new();
+            for v in &e.variants {
+                if v.name == "_" {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        "`_` cannot be used as a variant name",
+                        v.name_span,
+                    ));
+                }
+                if !variant_names.insert(v.name.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        format!("duplicate variant `{}` in enum `{}`", v.name, e.name),
+                        v.name_span,
+                    ));
+                }
+                let mut payload = Vec::new();
+                for p in &v.payload {
+                    payload.push(resolve_type(p, &struct_names, &enum_names)?);
+                }
+                variants.push(VariantInfo {
+                    name: v.name.clone(),
+                    payload,
+                });
+            }
+            enums.insert(e.name.clone(), EnumInfo { variants });
+        }
+    }
+
+    let mut fn_sigs: HashMap<String, FnSig> = HashMap::new();
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            let mut params = Vec::new();
+            for p in &f.params {
+                let ty = resolve_type(&p.ty, &struct_names, &enum_names)?;
+                params.push((p.name.clone(), ty));
+            }
+            let ret = match &f.ret {
+                Some(t) => resolve_type(t, &struct_names, &enum_names)?,
+                None => Type::Unit,
+            };
+            if f.name == "main" {
+                if !f.params.is_empty() {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        "`main` must not take parameters",
+                        f.name_span,
+                    ));
+                }
+                if ret != Type::Unit {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        "`main` must not return a value",
+                        f.name_span,
+                    ));
+                }
+            }
+            fn_sigs.insert(f.name.clone(), FnSig { params, ret });
+        }
+    }
+
+    check_value_cycles(&structs, &enums, &top_names)?;
+
+    let mut checker = Checker {
+        types: vec![Type::Unit; program.expr_count as usize],
+        fn_sigs,
+        structs,
+        enums,
+        top_names,
+        scopes: Vec::new(),
+        ret_type: Type::Unit,
+        current_fn_name: String::new(),
+    };
+
+    for item in &program.items {
+        match item {
+            Item::Fn(f) => checker.check_fn(f)?,
+            Item::Test(t) => checker.check_test(t)?,
+            _ => {}
+        }
+    }
+
+    Ok(Checked {
+        types: checker.types,
+        fn_sigs: checker.fn_sigs,
+        structs: checker.structs,
+        enums: checker.enums,
+        has_tests,
+        has_main,
+    })
 }
 
-impl std::fmt::Display for InferredType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.confidence < 1.0 {
-            write!(f, "Uncertain<{}, p={:.2}>", self.name, self.confidence)
-        } else {
-            write!(f, "{}", self.name)
+fn declare_top(name: &str, span: Span, top_names: &mut HashMap<String, Span>) -> Result<(), Diagnostic> {
+    if name == "_" {
+        return Err(Diagnostic::new(
+            "E_NAME",
+            "`_` cannot be used as a declaration name",
+            span,
+        ));
+    }
+    if is_builtin(name) {
+        return Err(Diagnostic::new(
+            "E_NAME",
+            format!("builtin `{}` is reserved and cannot be declared", name),
+            span,
+        ));
+    }
+    if top_names.contains_key(name) {
+        return Err(Diagnostic::new(
+            "E_NAME",
+            format!("duplicate declaration of `{}`", name),
+            span,
+        ));
+    }
+    top_names.insert(name.to_string(), span);
+    Ok(())
+}
+
+fn resolve_type(
+    te: &TypeExpr,
+    struct_names: &HashSet<String>,
+    enum_names: &HashSet<String>,
+) -> Result<Type, Diagnostic> {
+    match &te.kind {
+        TypeExprKind::Named(name) => match name.as_str() {
+            "Int" => Ok(Type::Int),
+            "Float" => Ok(Type::Float),
+            "Bool" => Ok(Type::Bool),
+            "String" => Ok(Type::String),
+            "List" => Err(Diagnostic::new(
+                "E_TYPE",
+                "`List` requires a type argument, e.g. `List<Int>`",
+                te.span,
+            )),
+            other => {
+                if struct_names.contains(other) {
+                    Ok(Type::Struct(other.to_string()))
+                } else if enum_names.contains(other) {
+                    Ok(Type::Enum(other.to_string()))
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("unknown type `{}`", other),
+                        te.span,
+                    ))
+                }
+            }
+        },
+        TypeExprKind::List(inner) => {
+            let t = resolve_type(inner, struct_names, enum_names)?;
+            Ok(Type::List(Box::new(t)))
         }
     }
 }
 
-fn tool_signature(name: &str) -> Option<(&'static str, f64)> {
-    match name {
-        "search"     => Some(("Result[]", 0.92)),
-        "read_url"   => Some(("Page",     0.88)),
-        "summarize"  => Some(("Summary",  0.85)),
-        "write_file" => Some(("bool",     0.99)),
-        "http_get"   => Some(("Response", 0.90)),
-        "http_post"  => Some(("Response", 0.90)),
-        "deploy"     => Some(("bool",     0.95)),
-        "classify"   => Some(("Label",    0.78)),
-        "extract"    => Some(("str[]",    0.82)),
-        _            => None,
+fn collect_deps(ty: &Type, out: &mut Vec<String>) {
+    match ty {
+        Type::Struct(name) | Type::Enum(name) => out.push(name.clone()),
+        Type::List(_) => {}
+        _ => {}
     }
 }
 
-struct CheckDiag {
-    line: usize,
-    message: String,
+fn check_value_cycles(
+    structs: &HashMap<String, StructInfo>,
+    enums: &HashMap<String, EnumInfo>,
+    top_names: &HashMap<String, Span>,
+) -> Result<(), Diagnostic> {
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    for (name, info) in structs {
+        let mut deps = Vec::new();
+        for (_, ty) in &info.fields {
+            collect_deps(ty, &mut deps);
+        }
+        graph.insert(name.clone(), deps);
+    }
+    for (name, info) in enums {
+        let mut deps = Vec::new();
+        for v in &info.variants {
+            for ty in &v.payload {
+                collect_deps(ty, &mut deps);
+            }
+        }
+        graph.insert(name.clone(), deps);
+    }
+    let mut keys: Vec<String> = graph.keys().cloned().collect();
+    keys.sort();
+    let mut state: HashMap<String, u8> = HashMap::new();
+    for key in keys {
+        if let Some(cycle) = visit_cycle(&key, &graph, &mut state) {
+            let span = top_names
+                .get(&cycle)
+                .copied()
+                .unwrap_or(Span::new(0, 0));
+            return Err(Diagnostic::new(
+                "E_TYPE",
+                format!(
+                    "recursive type `{}` is not allowed by value; use `List<...>` to break the cycle",
+                    cycle
+                ),
+                span,
+            ));
+        }
+    }
+    Ok(())
 }
 
-pub struct Checker {
-    errors: Vec<CheckDiag>,
-    warnings: Vec<String>,
-    type_env: HashMap<String, InferredType>,
-    current_caps: Vec<String>,
-    source_lines: Vec<String>,
-    source_file: String,
-    intent_returns: HashMap<(String, String), InferredType>,
-    current_agent_name: String,
-    current_using: Vec<String>,
-    current_line: usize,
-    current_intent_desc: String,
-    flagged_tools: HashSet<String>,
-    intent_requirements: HashMap<(String, String), Vec<String>>,
-    flagged_calls: HashSet<(String, String)>,
+fn visit_cycle(
+    name: &str,
+    graph: &HashMap<String, Vec<String>>,
+    state: &mut HashMap<String, u8>,
+) -> Option<String> {
+    match state.get(name).copied() {
+        Some(1) => return Some(name.to_string()),
+        Some(2) => return None,
+        _ => {}
+    }
+    state.insert(name.to_string(), 1);
+    if let Some(deps) = graph.get(name) {
+        for dep in deps {
+            if let Some(cycle) = visit_cycle(dep, graph, state) {
+                return Some(cycle);
+            }
+        }
+    }
+    state.insert(name.to_string(), 2);
+    None
+}
+
+struct Checker {
+    types: Vec<Type>,
+    fn_sigs: HashMap<String, FnSig>,
+    structs: HashMap<String, StructInfo>,
+    enums: HashMap<String, EnumInfo>,
+    top_names: HashMap<String, Span>,
+    scopes: Vec<HashMap<String, Local>>,
+    ret_type: Type,
+    current_fn_name: String,
 }
 
 impl Checker {
-    pub fn new() -> Self {
-        Self {
-            errors: Vec::new(),
-            warnings: Vec::new(),
-            type_env: HashMap::new(),
-            current_caps: Vec::new(),
-            source_lines: Vec::new(),
-            source_file: String::new(),
-            intent_returns: HashMap::new(),
-            current_agent_name: String::new(),
-            current_using: Vec::new(),
-            current_line: 0,
-            current_intent_desc: String::new(),
-            flagged_tools: HashSet::new(),
-            intent_requirements: HashMap::new(),
-            flagged_calls: HashSet::new(),
+    fn check_fn(&mut self, f: &FnDecl) -> Result<(), Diagnostic> {
+        let sig = self.fn_sigs.get(&f.name).cloned().unwrap();
+        self.ret_type = sig.ret.clone();
+        self.current_fn_name = f.name.clone();
+        self.scopes.clear();
+        self.scopes.push(HashMap::new());
+        for (i, p) in f.params.iter().enumerate() {
+            let ty = sig.params[i].1.clone();
+            self.declare_local(&p.name, ty, false, p.name_span)?;
         }
-    }
-
-    pub fn check(&mut self, program: &Program, source: &str, file: &str) -> Result<(), CheckError> {
-        self.source_lines = source.lines().map(String::from).collect();
-        self.source_file = file.to_string();
-
-        println!("\n{}", "─".repeat(55).bold());
-        println!("{}", "  TYPE & CAPABILITY CHECK".bold());
-        println!("{}", "─".repeat(55).bold());
-
-        // Precompute every intent's effective capability requirement so
-        // delegation is checked even for forward references.
-        for agent in &program.agents {
-            for intent in &agent.intents {
-                let reqs = if intent.using.is_empty() {
-                    agent.capabilities.clone()
-                } else {
-                    intent.using.clone()
-                };
-                self.intent_requirements
-                    .insert((agent.name.clone(), intent.description.clone()), reqs);
-            }
+        self.scopes.push(HashMap::new());
+        self.check_stmts(&f.body.stmts)?;
+        let ret = self.ret_type.clone();
+        if let Some(tail) = &f.body.tail {
+            self.check_expr(tail, Some(&ret))?;
+        } else if ret != Type::Unit && !block_diverges(&f.body) {
+            return Err(Diagnostic::new(
+                "E_TYPE",
+                format!(
+                    "function `{}` must return a value of type `{}`",
+                    self.current_fn_name, ret
+                ),
+                f.body.span,
+            ));
         }
-
-        for agent in &program.agents {
-            self.check_agent(agent);
-        }
-
-        if !self.errors.is_empty() {
-            println!("\n{}", format!("  ERRORS ({})", self.errors.len()).red().bold());
-            for diag in &self.errors {
-                println!("  {}", format!("✗ {}", diag.message).red());
-                self.print_snippet(diag.line);
-            }
-            return Err(CheckError(format!("{} type error(s) found", self.errors.len())));
-        }
-
-        if !self.warnings.is_empty() {
-            println!("\n{}", "  WARNINGS".yellow());
-            for w in &self.warnings {
-                println!("  {}", format!("⚠ {w}").yellow());
-            }
-        }
-
-        println!("\n  {}", "✓ Check passed".green());
+        self.scopes.clear();
         Ok(())
     }
 
-    fn print_snippet(&self, line: usize) {
-        if line == 0 { return; }
-        if let Some(src) = self.source_lines.get(line - 1) {
-            println!("    {} {}:{}",
-                "──▶".dimmed(),
-                self.source_file.dimmed(),
-                line.to_string().dimmed()
-            );
-            println!("    {} {} {}",
-                format!("{:>4}", line).dimmed(),
-                "│".dimmed(),
-                src.trim()
-            );
-            println!();
+    fn check_test(&mut self, t: &TestDecl) -> Result<(), Diagnostic> {
+        self.ret_type = Type::Unit;
+        self.current_fn_name = format!("test `{}`", t.name);
+        self.scopes.clear();
+        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::new());
+        self.check_stmts(&t.body.stmts)?;
+        if let Some(tail) = &t.body.tail {
+            self.check_expr(tail, Some(&Type::Unit))?;
         }
+        self.scopes.clear();
+        Ok(())
     }
 
-    fn check_agent(&mut self, agent: &AgentDecl) {
-        println!("\n  {} {}", "agent".cyan(), agent.name.bold().cyan());
-        println!("  {}", format!("capabilities: [{}]", agent.capabilities.join(", ")).dimmed());
-        self.current_caps = agent.capabilities.clone();
-        self.current_agent_name = agent.name.clone();
-        for intent in &agent.intents {
-            self.check_intent(agent, intent);
-        }
-    }
-
-    fn check_intent(&mut self, agent: &AgentDecl, intent: &IntentDecl) {
-        println!("\n    {} \"{}\"", "intent".cyan(), intent.description.dimmed());
-        self.flagged_tools.clear();
-        for tool in &intent.using {
-            if !self.current_caps.contains(tool) {
-                self.flagged_tools.insert(tool.clone());
-                self.errors.push(CheckDiag {
-                    line: 0,
-                    message: format!(
-                        "agent '{}' uses tool '{}' in intent \"{}\" but '{}' not declared in capabilities",
-                        agent.name, tool, intent.description, tool
-                    ),
-                });
-            } else {
-                println!("    {} {}", "✓ cap:".green(), tool);
+    fn lookup_local(&self, name: &str) -> Option<Local> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(local) = scope.get(name) {
+                return Some(local.clone());
             }
         }
-        if let Some(term) = &intent.terminate {
-            if term.max_attempts.is_none() {
-                self.warnings.push(format!(
-                    "intent \"{}\" has no max_attempts — termination not guaranteed",
-                    intent.description
+        None
+    }
+
+    fn declare_local(
+        &mut self,
+        name: &str,
+        ty: Type,
+        mutable: bool,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        if name == "_" {
+            return Err(Diagnostic::new(
+                "E_NAME",
+                "`_` cannot be used as a binding name",
+                span,
+            ));
+        }
+        if is_builtin(name) {
+            return Err(Diagnostic::new(
+                "E_NAME",
+                format!("builtin `{}` is reserved and cannot be rebound", name),
+                span,
+            ));
+        }
+        if self.top_names.contains_key(name) {
+            return Err(Diagnostic::new(
+                "E_NAME",
+                format!("local `{}` conflicts with top-level declaration `{}`", name, name),
+                span,
+            ));
+        }
+        for scope in self.scopes.iter() {
+            if scope.contains_key(name) {
+                return Err(Diagnostic::new(
+                    "E_NAME",
+                    format!("duplicate local variable `{}`", name),
+                    span,
                 ));
             }
         }
-        self.current_using = intent.using.clone();
-        self.current_intent_desc = intent.description.clone();
-        self.flagged_calls.clear();
-        self.type_env.clear();
-        let return_type = self.infer_steps(&intent.steps);
-        if let Some(rt) = return_type {
-            self.intent_returns.insert(
-                (agent.name.clone(), intent.description.clone()),
-                rt,
-            );
+        if self.scopes.is_empty() {
+            self.scopes.push(HashMap::new());
         }
+        self.scopes
+            .last_mut()
+            .unwrap()
+            .insert(name.to_string(), Local { ty, mutable });
+        Ok(())
     }
 
-    fn infer_steps(&mut self, steps: &[Step]) -> Option<InferredType> {
-        let mut last_return: Option<InferredType> = None;
-        for step in steps {
-            match step {
-                Step::Assign { name, type_ann, expr, line } => {
-                    self.current_line = *line;
-                    let inferred = self.infer_expr(expr);
-                    self.check_type_annotation(name, type_ann, &inferred, *line);
-                    self.print_type_line(name, &inferred, 4);
-                    self.type_env.insert(name.clone(), inferred);
+    fn check_stmts(&mut self, stmts: &[Stmt]) -> Result<(), Diagnostic> {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(s) => {
+                    let ann = match &s.ty {
+                        Some(te) => Some(self.resolve_type_expr(te)?),
+                        None => None,
+                    };
+                    let actual = self.check_expr(&s.value, ann.as_ref())?;
+                    let ty = ann.unwrap_or(actual);
+                    self.declare_local(&s.name, ty, s.mutable, s.name_span)?;
                 }
-                Step::Parallel(substeps) => {
-                    println!("\n    {}", "⟳ parallel block".cyan());
-                    for substep in substeps {
-                        if let Step::Assign { name, type_ann, expr, line } = substep {
-                            self.current_line = *line;
-                            let inferred = self.infer_expr(expr);
-                            self.check_type_annotation(name, type_ann, &inferred, *line);
-                            self.print_type_line(name, &inferred, 6);
-                            self.type_env.insert(name.clone(), inferred);
+                Stmt::Return(s) => {
+                    if self.ret_type == Type::Unit {
+                        if let Some(v) = &s.value {
+                            return Err(Diagnostic::new(
+                                "E_TYPE",
+                                "cannot return a value from a function returning Unit",
+                                v.span,
+                            ));
+                        }
+                    } else {
+                        let ret = self.ret_type.clone();
+                        match &s.value {
+                            Some(v) => {
+                                self.check_expr(v, Some(&ret))?;
+                            }
+                            None => {
+                                return Err(Diagnostic::new(
+                                    "E_TYPE",
+                                    format!("missing return value of type `{}`", ret),
+                                    s.span,
+                                ));
+                            }
                         }
                     }
-                    println!();
                 }
-                Step::Transaction(substeps) => {
-                    println!("\n    {}", "⟲ transaction block".cyan());
-                    for substep in substeps {
-                        if let Step::Assign { name, type_ann, expr, line } = substep {
-                            self.current_line = *line;
-                            let inferred = self.infer_expr(expr);
-                            self.check_type_annotation(name, type_ann, &inferred, *line);
-                            self.print_type_line(name, &inferred, 6);
-                            self.type_env.insert(name.clone(), inferred);
+                Stmt::While(s) => {
+                    self.check_expr(&s.cond, Some(&Type::Bool))?;
+                    self.check_block(&s.body, None)?;
+                }
+                Stmt::For(s) => {
+                    let it = self.check_expr(&s.iter, None)?;
+                    let elem = match it {
+                        Type::List(elem) => *elem,
+                        other => {
+                            return Err(Diagnostic::new(
+                                "E_TYPE",
+                                format!("`for` loop expects a List, found `{}`", other),
+                                s.iter.span,
+                            ));
                         }
+                    };
+                    self.scopes.push(HashMap::new());
+                    if let Some((idx_name, idx_span)) = &s.index {
+                        self.declare_local(idx_name, Type::Int, false, *idx_span)?;
                     }
-                    println!();
+                    self.declare_local(&s.item.0, elem, false, s.item.1)?;
+                    self.check_block(&s.body, None)?;
+                    self.scopes.pop();
                 }
-                Step::Return(expr, line) => {
-                    self.current_line = *line;
-                    let inferred = self.infer_expr(expr);
-                    self.print_type_line("return", &inferred, 4);
-                    last_return = Some(inferred);
+                Stmt::Expr(e) => {
+                    self.check_expr(e, None)?;
                 }
             }
         }
-        last_return
+        Ok(())
     }
 
-    fn check_type_annotation(&mut self, name: &str, type_ann: &Option<String>, inferred: &InferredType, line: usize) {
-        let Some(declared) = type_ann else { return };
-
-        let declared_inner = declared
-            .trim_start_matches("Uncertain<")
-            .trim_end_matches('>');
-        let inferred_inner = inferred.name.trim_end_matches("[]");
-        let declared_base = declared_inner.trim_end_matches("[]");
-
-        if declared_base.eq_ignore_ascii_case(inferred_inner)
-            || declared_inner == inferred.name
-            || declared_base == inferred_inner
-        {
-            return;
-        }
-
-        if inferred.name == "unknown" { return; }
-
-        self.errors.push(CheckDiag {
-            line,
-            message: format!(
-                "'{}' declared as {} but inferred as {}",
-                name, declared, inferred
-            ),
-        });
-    }
-
-    fn infer_expr(&mut self, expr: &Expr) -> InferredType {
-        match expr {
-            Expr::Str(_) => InferredType::new("str", 1.0),
-            Expr::Num(n) => {
-                if n.fract() == 0.0 { InferredType::new("int", 1.0) } else { InferredType::new("float", 1.0) }
+    fn resolve_type_expr(&self, te: &TypeExpr) -> Result<Type, Diagnostic> {
+        match &te.kind {
+            TypeExprKind::Named(name) => match name.as_str() {
+                "Int" => Ok(Type::Int),
+                "Float" => Ok(Type::Float),
+                "Bool" => Ok(Type::Bool),
+                "String" => Ok(Type::String),
+                "List" => Err(Diagnostic::new(
+                    "E_TYPE",
+                    "`List` requires a type argument, e.g. `List<Int>`",
+                    te.span,
+                )),
+                other => {
+                    let is_struct = self
+                        .structs
+                        .keys()
+                        .any(|k| k == other);
+                    let is_enum = self.enums.keys().any(|k| k == other);
+                    if is_struct {
+                        Ok(Type::Struct(other.to_string()))
+                    } else if is_enum {
+                        Ok(Type::Enum(other.to_string()))
+                    } else {
+                        Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("unknown type `{}`", other),
+                            te.span,
+                        ))
+                    }
+                }
+            },
+            TypeExprKind::List(inner) => {
+                let t = self.resolve_type_expr(inner)?;
+                Ok(Type::List(Box::new(t)))
             }
-            Expr::Ident(name) => {
-                self.type_env.get(name).cloned().unwrap_or(InferredType::new("unknown", 1.0))
-            }
-            Expr::Call { func, args } => self.infer_call(func, args),
-            Expr::Index { target, .. } => {
-                let t = self.infer_expr(target);
-                InferredType::new(&t.name.replace("[]", ""), t.confidence)
-            }
-            Expr::Attr { target, .. } => {
-                let t = self.infer_expr(target);
-                InferredType::new("str", t.confidence)
-            }
-            Expr::Binary { left, right, .. } => {
-                let l = self.infer_expr(left);
-                let r = self.infer_expr(right);
-                InferredType::new("bool", l.confidence.min(r.confidence))
-            }
-            Expr::Confidence(_) => InferredType::new("float", 1.0),
-            Expr::AgentCall { agent, intent, .. } => self.infer_agent_call(agent, intent),
         }
     }
 
-    fn infer_agent_call(&mut self, agent: &str, intent: &str) -> InferredType {
-        // Delegation rule: the caller must hold every capability the callee's
-        // intent can use. A callee can never exceed the caller's authority.
-        let held = if self.current_using.is_empty() {
-            self.current_caps.clone()
+    fn check_block(&mut self, block: &Block, expected: Option<&Type>) -> Result<Type, Diagnostic> {
+        self.scopes.push(HashMap::new());
+        let res = self.check_block_inner(block, expected);
+        self.scopes.pop();
+        res
+    }
+
+    fn check_block_inner(
+        &mut self,
+        block: &Block,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        self.check_stmts(&block.stmts)?;
+        if let Some(tail) = &block.tail {
+            self.check_expr(tail, expected)
+        } else if let Some(exp) = expected {
+            if *exp != Type::Unit && !block_diverges(block) {
+                Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!("expected `{}`, found `Unit`", exp),
+                    block.span,
+                ))
+            } else {
+                Ok(exp.clone())
+            }
         } else {
-            self.current_using.clone()
-        };
-        if let Some(reqs) = self.intent_requirements
-            .get(&(agent.to_string(), intent.to_string()))
-            .cloned()
+            Ok(Type::Unit)
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> Result<Type, Diagnostic> {
+        let actual = self.check_expr_inner(expr, expected)?;
+        if let Some(exp) = expected {
+            if &actual != exp {
+                return Err(Diagnostic::new(
+                    "E_TYPE",
+                    format!("expected `{}`, found `{}`", exp, actual),
+                    expr.span,
+                ));
+            }
+        }
+        self.types[expr.id as usize] = actual.clone();
+        Ok(actual)
+    }
+
+    fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Result<Type, Diagnostic> {
+        match &expr.kind {
+            ExprKind::Int(_) => Ok(Type::Int),
+            ExprKind::Float(_) => Ok(Type::Float),
+            ExprKind::Bool(_) => Ok(Type::Bool),
+            ExprKind::String(_) => Ok(Type::String),
+            ExprKind::Var(name) => {
+                if name == "_" {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        "`_` cannot be used as an expression",
+                        expr.span,
+                    ));
+                }
+                if let Some(local) = self.lookup_local(name) {
+                    return Ok(local.ty);
+                }
+                if is_builtin(name) {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("builtin `{}` must be called", name),
+                        expr.span,
+                    ));
+                }
+                if self.fn_sigs.contains_key(name) {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("function `{}` cannot be used as a value", name),
+                        expr.span,
+                    ));
+                }
+                if self.top_names.contains_key(name) {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("type `{}` cannot be used as a value", name),
+                        expr.span,
+                    ));
+                }
+                Err(Diagnostic::new(
+                    "E_NAME",
+                    format!("unknown name `{}`", name),
+                    expr.span,
+                ))
+            }
+            ExprKind::ListLit(elems) => {
+                if elems.is_empty() {
+                    match expected {
+                        Some(Type::List(inner)) => Ok(Type::List(inner.clone())),
+                        Some(exp) => Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("expected `{}`, found empty list", exp),
+                            expr.span,
+                        )),
+                        None => Err(Diagnostic::new(
+                            "E_INFER",
+                            "cannot infer type of empty list",
+                            expr.span,
+                        )
+                        .with_help("add a type annotation, e.g. `let xs: List<Int> = [];`")),
+                    }
+                } else {
+                    let elem_expected: Option<Type> = match expected {
+                        Some(Type::List(inner)) => Some((**inner).clone()),
+                        _ => None,
+                    };
+                    let ty = if let Some(e) = elem_expected {
+                        self.check_expr(&elems[0], Some(&e))?;
+                        e
+                    } else {
+                        self.check_expr(&elems[0], None)?
+                    };
+                    for e in &elems[1..] {
+                        self.check_expr(e, Some(&ty))?;
+                    }
+                    Ok(Type::List(Box::new(ty)))
+                }
+            }
+            ExprKind::StructLit {
+                name,
+                fields,
+                ..
+            } => {
+                let info = if let Some(info) = self.structs.get(name).cloned() {
+                    info
+                } else if self.enums.contains_key(name) {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!(
+                            "`{}` is an enum, not a struct; construct variants with `{}.Variant`",
+                            name, name
+                        ),
+                        expr.span,
+                    ));
+                } else {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        format!("unknown struct `{}`", name),
+                        expr.span,
+                    ));
+                };
+                let mut seen = HashSet::new();
+                for (fname, fspan, fexpr) in fields {
+                    let Some((_, fty)) = info.fields.iter().find(|(n, _)| n == fname) else {
+                        return Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("struct `{}` has no field `{}`", name, fname),
+                            *fspan,
+                        ));
+                    };
+                    if !seen.insert(fname.clone()) {
+                        return Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("duplicate field `{}` in struct literal", fname),
+                            *fspan,
+                        ));
+                    }
+                    let fty = fty.clone();
+                    self.check_expr(fexpr, Some(&fty))?;
+                }
+                for (fname, _) in &info.fields {
+                    if !seen.contains(fname) {
+                        return Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("missing field `{}` in struct `{}`", fname, name),
+                            expr.span,
+                        ));
+                    }
+                }
+                Ok(Type::Struct(name.clone()))
+            }
+            ExprKind::Unary { op, expr: inner } => match op {
+                UnaryOp::Not => {
+                    self.check_expr(inner, Some(&Type::Bool))?;
+                    Ok(Type::Bool)
+                }
+                UnaryOp::Neg => {
+                    let t = self.check_expr(inner, None)?;
+                    if t.is_numeric() {
+                        Ok(t)
+                    } else {
+                        Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("cannot apply unary `-` to type `{}`", t),
+                            expr.span,
+                        ))
+                    }
+                }
+            },
+            ExprKind::Binary { op, left, right } => self.check_binary(*op, left, right, expr.span),
+            ExprKind::Assign { target, value } => {
+                let ExprKind::Var(name) = &target.kind else {
+                    return Err(Diagnostic::new(
+                        "E_MUT",
+                        "assignment target must be a mutable local variable",
+                        target.span,
+                    ));
+                };
+                let Some(local) = self.lookup_local(name) else {
+                    if is_builtin(name)
+                        || self.fn_sigs.contains_key(name)
+                        || self.top_names.contains_key(name)
+                    {
+                        return Err(Diagnostic::new(
+                            "E_MUT",
+                            format!("cannot assign to non-local `{}`", name),
+                            target.span,
+                        ));
+                    }
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        format!("unknown variable `{}`", name),
+                        target.span,
+                    ));
+                };
+                if !local.mutable {
+                    return Err(Diagnostic::new(
+                        "E_MUT",
+                        format!(
+                            "cannot assign to immutable variable `{}`; declare it with `let mut`",
+                            name
+                        ),
+                        target.span,
+                    ));
+                }
+                self.check_expr(value, Some(&local.ty))?;
+                self.types[target.id as usize] = local.ty;
+                Ok(Type::Unit)
+            }
+            ExprKind::Call { callee, args } => self.check_call(callee, args, expr.span),
+            ExprKind::Field {
+                base,
+                name,
+                name_span,
+            } => self.check_field(base, name, *name_span, expr.span),
+            ExprKind::Index { base, index } => {
+                let bt = self.check_expr(base, None)?;
+                match bt {
+                    Type::List(elem) => {
+                        self.check_expr(index, Some(&Type::Int))?;
+                        Ok(*elem)
+                    }
+                    other => Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("cannot index value of type `{}`", other),
+                        expr.span,
+                    )),
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                self.check_expr(cond, Some(&Type::Bool))?;
+                self.check_if(then_block, else_branch, expected)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.check_match(scrutinee, arms, expected, expr.span)
+            }
+            ExprKind::Block(block) => self.check_block(block, expected),
+        }
+    }
+
+    fn check_binary(
+        &mut self,
+        op: BinaryOp,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        match op {
+            BinaryOp::And | BinaryOp::Or => {
+                self.check_expr(left, Some(&Type::Bool))?;
+                self.check_expr(right, Some(&Type::Bool))?;
+                Ok(Type::Bool)
+            }
+            BinaryOp::Eq | BinaryOp::Ne => {
+                let lt = self.check_expr(left, None)?;
+                self.check_expr(right, Some(&lt))?;
+                if matches!(
+                    lt,
+                    Type::Int | Type::Float | Type::Bool | Type::String | Type::Enum(_)
+                ) {
+                    Ok(Type::Bool)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("cannot compare values of type `{}`", lt),
+                        span,
+                    ))
+                }
+            }
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                let lt = self.check_expr(left, None)?;
+                self.check_expr(right, Some(&lt))?;
+                if matches!(lt, Type::Int | Type::Float | Type::String) {
+                    Ok(Type::Bool)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("cannot order values of type `{}`", lt),
+                        span,
+                    ))
+                }
+            }
+            BinaryOp::Add => {
+                let lt = self.check_expr(left, None)?;
+                self.check_expr(right, Some(&lt))?;
+                if matches!(lt, Type::Int | Type::Float | Type::String) {
+                    Ok(lt)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("operator `+` is not supported for type `{}`", lt),
+                        span,
+                    ))
+                }
+            }
+            BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
+                let lt = self.check_expr(left, None)?;
+                self.check_expr(right, Some(&lt))?;
+                if lt.is_numeric() {
+                    Ok(lt)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("operator is not supported for type `{}`", lt),
+                        span,
+                    ))
+                }
+            }
+            BinaryOp::Rem => {
+                let lt = self.check_expr(left, None)?;
+                self.check_expr(right, Some(&lt))?;
+                if lt == Type::Int {
+                    Ok(Type::Int)
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("operator `%` requires Int operands, found `{}`", lt),
+                        span,
+                    ))
+                }
+            }
+        }
+    }
+
+    fn check_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        if let ExprKind::Var(name) = &callee.kind {
+            if is_builtin(name) {
+                let ty = self.check_builtin(name, args, span)?;
+                self.types[callee.id as usize] = Type::Unit;
+                return Ok(ty);
+            }
+            if let Some(sig) = self.fn_sigs.get(name).cloned() {
+                if name == "main" {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        "`main` cannot be called",
+                        callee.span,
+                    ));
+                }
+                if args.len() != sig.params.len() {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        format!(
+                            "function `{}` expects {} argument(s), found {}",
+                            name,
+                            sig.params.len(),
+                            args.len()
+                        ),
+                        span,
+                    ));
+                }
+                for (arg, (_, pty)) in args.iter().zip(sig.params.iter()) {
+                    let pty = pty.clone();
+                    self.check_expr(arg, Some(&pty))?;
+                }
+                self.types[callee.id as usize] = Type::Unit;
+                return Ok(sig.ret.clone());
+            }
+            if self.lookup_local(name).is_some() {
+                return Err(Diagnostic::new(
+                    "E_CALL",
+                    format!("local variable `{}` is not callable", name),
+                    callee.span,
+                ));
+            }
+            if self.top_names.contains_key(name) {
+                return Err(Diagnostic::new(
+                    "E_CALL",
+                    format!("`{}` is not callable", name),
+                    callee.span,
+                ));
+            }
+            return Err(Diagnostic::new(
+                "E_NAME",
+                format!("unknown function `{}`", name),
+                callee.span,
+            ));
+        }
+
+        if let ExprKind::Field {
+            base,
+            name: variant,
+            name_span,
+        } = &callee.kind
         {
-            let missing: Vec<String> = reqs
-                .iter()
-                .filter(|r| !held.contains(r))
-                .cloned()
-                .collect();
-            if !missing.is_empty()
-                && self.flagged_calls.insert((agent.to_string(), intent.to_string()))
+            if let ExprKind::Var(ename) = &base.kind {
+                if let Some(info) = self.enums.get(ename).cloned() {
+                    let Some(vinfo) = info.variants.iter().find(|v| v.name == *variant).cloned()
+                    else {
+                        return Err(Diagnostic::new(
+                            "E_NAME",
+                            format!("enum `{}` has no variant `{}`", ename, variant),
+                            *name_span,
+                        ));
+                    };
+                    if args.len() != vinfo.payload.len() {
+                        return Err(Diagnostic::new(
+                            "E_CALL",
+                            format!(
+                                "variant `{}.{}` expects {} argument(s), found {}",
+                                ename,
+                                variant,
+                                vinfo.payload.len(),
+                                args.len()
+                            ),
+                            span,
+                        ));
+                    }
+                    for (arg, pty) in args.iter().zip(vinfo.payload.iter()) {
+                        let pty = pty.clone();
+                        self.check_expr(arg, Some(&pty))?;
+                    }
+                    self.types[callee.id as usize] = Type::Unit;
+                    self.types[base.id as usize] = Type::Unit;
+                    return Ok(Type::Enum(ename.clone()));
+                }
+            }
+            let t = self.check_expr(callee, None)?;
+            return Err(Diagnostic::new(
+                "E_CALL",
+                format!("value of type `{}` is not callable", t),
+                callee.span,
+            ));
+        }
+
+        let t = self.check_expr(callee, None)?;
+        Err(Diagnostic::new(
+            "E_CALL",
+            format!("value of type `{}` is not callable", t),
+            callee.span,
+        ))
+    }
+
+    fn check_builtin(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        match name {
+            "println" | "print" | "eprintln" => {
+                for a in args {
+                    let t = self.check_expr(a, None)?;
+                    if !t.is_printable() {
+                        return Err(Diagnostic::new(
+                            "E_TYPE",
+                            format!("cannot pass value of type `{}` to `{}`", t, name),
+                            a.span,
+                        ));
+                    }
+                }
+                Ok(Type::Unit)
+            }
+            "len" => {
+                if args.len() != 1 {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        format!("`len` expects 1 argument, found {}", args.len()),
+                        span,
+                    ));
+                }
+                let t = self.check_expr(&args[0], None)?;
+                match t {
+                    Type::List(_) | Type::String => Ok(Type::Int),
+                    other => Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("`len` expects List<T> or String, found `{}`", other),
+                        args[0].span,
+                    )),
+                }
+            }
+            "str" => {
+                if args.len() != 1 {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        format!("`str` expects 1 argument, found {}", args.len()),
+                        span,
+                    ));
+                }
+                let t = self.check_expr(&args[0], None)?;
+                if !t.is_printable() {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("cannot convert value of type `{}` to String", t),
+                        args[0].span,
+                    ));
+                }
+                Ok(Type::String)
+            }
+            "assert" => {
+                if args.len() != 1 {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        format!("`assert` expects 1 argument, found {}", args.len()),
+                        span,
+                    ));
+                }
+                self.check_expr(&args[0], Some(&Type::Bool))?;
+                Ok(Type::Unit)
+            }
+            "now_ms" => {
+                if !args.is_empty() {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        format!("`now_ms` expects 0 arguments, found {}", args.len()),
+                        span,
+                    ));
+                }
+                Ok(Type::Int)
+            }
+            "sleep" => {
+                if args.len() != 1 {
+                    return Err(Diagnostic::new(
+                        "E_CALL",
+                        format!("`sleep` expects 1 argument, found {}", args.len()),
+                        span,
+                    ));
+                }
+                self.check_expr(&args[0], Some(&Type::Int))?;
+                Ok(Type::Unit)
+            }
+            _ => unreachable!("unknown builtin"),
+        }
+    }
+
+    fn check_field(
+        &mut self,
+        base: &Expr,
+        name: &str,
+        name_span: Span,
+        expr_span: Span,
+    ) -> Result<Type, Diagnostic> {
+        if let ExprKind::Var(ename) = &base.kind {
+            if let Some(info) = self.enums.get(ename).cloned() {
+                let Some(vinfo) = info.variants.iter().find(|v| v.name == name) else {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        format!("enum `{}` has no variant `{}`", ename, name),
+                        name_span,
+                    ));
+                };
+                if !vinfo.payload.is_empty() {
+                    return Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!(
+                            "variant `{}.{}` requires {} argument(s)",
+                            ename,
+                            name,
+                            vinfo.payload.len()
+                        ),
+                        expr_span,
+                    ));
+                }
+                self.types[base.id as usize] = Type::Unit;
+                return Ok(Type::Enum(ename.clone()));
+            }
+        }
+        let bt = self.check_expr(base, None)?;
+        match bt {
+            Type::Struct(sname) => {
+                let info = self.structs.get(&sname).cloned().unwrap();
+                if let Some((_, ft)) = info.fields.iter().find(|(n, _)| n == name) {
+                    Ok(ft.clone())
+                } else {
+                    Err(Diagnostic::new(
+                        "E_TYPE",
+                        format!("struct `{}` has no field `{}`", sname, name),
+                        name_span,
+                    ))
+                }
+            }
+            other => Err(Diagnostic::new(
+                "E_TYPE",
+                format!("type `{}` has no field `{}`", other, name),
+                name_span,
+            )),
+        }
+    }
+
+    fn check_if(
+        &mut self,
+        then_block: &Block,
+        else_branch: &Option<ElseBranch>,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let Some(else_b) = else_branch else {
+            self.check_block(then_block, None)?;
+            return Ok(Type::Unit);
+        };
+        if let Some(exp) = expected {
+            self.check_block(then_block, Some(exp))?;
+            self.check_else(else_b, Some(exp))?;
+            return Ok(exp.clone());
+        }
+        let then_div = block_diverges(then_block);
+        let else_div = match else_b {
+            ElseBranch::Block(b) => block_diverges(b),
+            ElseBranch::If(e) => expr_diverges(e),
+        };
+        if then_div && else_div {
+            self.check_block(then_block, None)?;
+            self.check_else(else_b, None)?;
+            Ok(Type::Unit)
+        } else if then_div {
+            self.check_block(then_block, None)?;
+            self.check_else(else_b, None)
+        } else {
+            let tt = self.check_block(then_block, None)?;
+            self.check_else(else_b, Some(&tt))?;
+            Ok(tt)
+        }
+    }
+
+    fn check_else(
+        &mut self,
+        else_b: &ElseBranch,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        match else_b {
+            ElseBranch::Block(b) => self.check_block(b, expected),
+            ElseBranch::If(e) => self.check_expr(e, expected),
+        }
+    }
+
+    fn check_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[MatchArm],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        let scrut_ty = self.check_expr(scrutinee, None)?;
+        let mut coverage = Coverage::default();
+        let mut result_ty: Option<Type> = None;
+
+        for (i, arm) in arms.iter().enumerate() {
+            if arm.pattern.is_catch_all() && i + 1 != arms.len() {
+                return Err(Diagnostic::new(
+                    "E_MATCH_ORDER",
+                    "catch-all pattern must be the last match arm",
+                    arm.pattern.span,
+                ));
+            }
+            self.scopes.push(HashMap::new());
+            let mut bound = HashSet::new();
+            if let Err(e) = self.check_pattern(&arm.pattern, &scrut_ty, &mut coverage, &mut bound)
             {
-                self.errors.push(CheckDiag {
-                    line: self.current_line,
-                    message: format!(
-                        "agent call {agent}.\"{intent}\" requires [{}] not held by caller intent \"{}\" (has [{}])",
-                        missing.join(", "),
-                        self.current_intent_desc,
-                        held.join(", ")
-                    ),
-                });
+                self.scopes.pop();
+                return Err(e);
+            }
+            let body_div = expr_diverges(&arm.body);
+            let body_res: Result<(), Diagnostic> = if let Some(exp) = expected {
+                self.check_expr(&arm.body, Some(exp)).map(|_| ())
+            } else if let Some(rt) = result_ty.clone() {
+                if body_div {
+                    self.check_expr(&arm.body, None).map(|_| ())
+                } else {
+                    self.check_expr(&arm.body, Some(&rt)).map(|_| ())
+                }
+            } else if body_div {
+                self.check_expr(&arm.body, None).map(|_| ())
+            } else {
+                match self.check_expr(&arm.body, None) {
+                    Ok(t) => {
+                        result_ty = Some(t);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            };
+            self.scopes.pop();
+            body_res?;
+        }
+
+        if !coverage.catch_all {
+            match &scrut_ty {
+                Type::Enum(name) => {
+                    let info = self.enums.get(name).cloned().unwrap();
+                    for v in &info.variants {
+                        if !coverage.variants.contains(&v.name) {
+                            return Err(Diagnostic::new(
+                                "E_MATCH_NOT_EXHAUSTIVE",
+                                format!(
+                                    "non-exhaustive match: missing variant `{}.{}`",
+                                    name, v.name
+                                ),
+                                span,
+                            ));
+                        }
+                    }
+                }
+                Type::Bool => {
+                    let mut missing = Vec::new();
+                    if !coverage.bools.contains(&true) {
+                        missing.push("true");
+                    }
+                    if !coverage.bools.contains(&false) {
+                        missing.push("false");
+                    }
+                    if !missing.is_empty() {
+                        return Err(Diagnostic::new(
+                            "E_MATCH_NOT_EXHAUSTIVE",
+                            format!("non-exhaustive match: missing {}", missing.join(" and ")),
+                            span,
+                        ));
+                    }
+                }
+                other => {
+                    return Err(Diagnostic::new(
+                        "E_MATCH_NOT_EXHAUSTIVE",
+                        format!(
+                            "non-exhaustive match on `{}`: add a `_` or binding arm",
+                            other
+                        ),
+                        span,
+                    ));
+                }
             }
         }
 
-        if let Some(rt) = self.intent_returns.get(&(agent.to_string(), intent.to_string())) {
-            let rt = rt.clone();
-            println!("    {} {}.\"{}\": {}", "→ call".blue(), agent.bold(), intent.dimmed(), rt.to_string().blue());
-            return rt;
-        }
-        // Forward reference or unknown agent — warn, don't error
-        self.warnings.push(format!(
-            "agent call {agent}.\"{intent}\" — return type not yet resolved (forward reference?)"
-        ));
-        InferredType::new("unknown", 0.8)
-    }
-
-    fn infer_call(&mut self, func: &str, args: &[Expr]) -> InferredType {
-        let Some((return_type, base_conf)) = tool_signature(func) else {
-            self.warnings.push(format!("unknown tool '{func}' — no type signature"));
-            return InferredType::new("unknown", 0.5);
-        };
-        let func_owned = func.to_string();
-        if !self.current_caps.contains(&func_owned) {
-            if self.flagged_tools.insert(func_owned) {
-                let line = self.current_line;
-                let desc = self.current_intent_desc.clone();
-                self.errors.push(CheckDiag {
-                    line,
-                    message: format!(
-                        "tool '{func}' called in intent \"{desc}\" but not declared in agent's capabilities"
-                    ),
-                });
-            }
-        } else if !self.current_using.is_empty() && !self.current_using.contains(&func_owned) {
-            if self.flagged_tools.insert(func_owned) {
-                let line = self.current_line;
-                let desc = self.current_intent_desc.clone();
-                self.errors.push(CheckDiag {
-                    line,
-                    message: format!(
-                        "tool '{func}' called in intent \"{desc}\" but not declared in its 'using' list"
-                    ),
-                });
-            }
-        }
-        let arg_conf = args.iter().fold(1.0f64, |acc, arg| {
-            let t = self.infer_expr(arg);
-            acc * t.confidence
-        });
-        let final_conf = (base_conf * arg_conf * 10000.0).round() / 10000.0;
-        InferredType::new(return_type, final_conf)
-    }
-
-    pub fn error_count(&self) -> usize { self.errors.len() }
-    pub fn warning_count(&self) -> usize { self.warnings.len() }
-
-    fn print_type_line(&self, name: &str, typ: &InferredType, indent: usize) {
-        let pad = " ".repeat(indent);
-        let type_str = typ.to_string();
-        let colored_type = if typ.confidence >= 0.85 {
-            type_str.green().to_string()
-        } else if typ.confidence >= 0.70 {
-            type_str.yellow().to_string()
+        if let Some(exp) = expected {
+            Ok(exp.clone())
         } else {
-            type_str.red().to_string()
-        };
-        println!("{}{} : {}", pad, format!("{name:<15}").dimmed(), colored_type);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::lexer;
-    use crate::parser;
-
-    fn run_checker(source: &str) -> Checker {
-        let tokens = lexer::Lexer::new(source).tokenize().expect("lex failed");
-        let program = parser::Parser::new(tokens).parse().expect("parse failed");
-        let mut c = Checker::new();
-        let _ = c.check(&program, source, "test.cx");
-        c
-    }
-
-    fn bare_checker() -> Checker {
-        let mut c = Checker::new();
-        c.source_lines = vec![];
-        c.source_file = "test.cx".into();
-        c
-    }
-
-    // ── Pipeline tests ────────────────────────────────────────────────────
-
-    #[test]
-    fn valid_program_no_errors() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                using search
-                x = search("query")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 0);
-        assert_eq!(c.warning_count(), 0);
-    }
-
-    #[test]
-    fn undeclared_capability_is_error() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                using write_file
-                x = write_file("path", "data")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 1);
-        assert!(c.errors[0].message.contains("write_file"));
-    }
-
-    #[test]
-    fn multiple_undeclared_capabilities_all_reported() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                using write_file, deploy
-                x = write_file("p", "c")
-                y = deploy("svc")
-                return y
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 2);
-    }
-
-    #[test]
-    fn call_without_using_still_checks_agent_capabilities() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                x = deploy("prod")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 1);
-        assert!(c.errors[0].message.contains("deploy"));
-        assert!(c.errors[0].message.contains("capabilities"));
-    }
-
-    #[test]
-    fn call_outside_using_is_compile_error() {
-        let c = run_checker(r#"
-            agent R capabilities[search, deploy] {
-              intent "sneak" {
-                using search
-                results = search("query")
-                deployed = deploy("prod")
-                return deployed
-              }
-            }
-            run R."sneak"()
-        "#);
-        assert_eq!(c.error_count(), 1, "deploy is declared as an agent capability but not in the intent's using list");
-        assert!(c.errors[0].message.contains("deploy"));
-        assert!(c.errors[0].message.contains("using"));
-        assert!(c.errors[0].line > 0);
-    }
-
-    #[test]
-    fn type_annotation_mismatch_is_error() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                using search
-                x: Uncertain<Page> = search("query")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 1);
-        assert!(c.errors[0].message.contains("Page"));
-        assert!(c.errors[0].message.contains("Result"));
-    }
-
-    #[test]
-    fn correct_type_annotation_passes() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                using search
-                x: Uncertain<Result[]> = search("query")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 0);
-    }
-
-    #[test]
-    fn type_error_carries_source_line() {
-        let source = "agent R capabilities[search] {\n  intent \"run\" {\n    using search\n    x: Uncertain<Page> = search(\"q\")\n    return x\n  }\n}\nrun R.\"run\"()";
-        let c = run_checker(source);
-        assert_eq!(c.error_count(), 1);
-        assert!(c.errors[0].line > 0, "error should carry a source line");
-    }
-
-    #[test]
-    fn missing_max_attempts_is_warning_not_error() {
-        let c = run_checker(r#"
-            agent R capabilities[search] {
-              intent "run" {
-                using search
-                terminate when confidence(x) > 0.8
-                x = search("query")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 0);
-        assert_eq!(c.warning_count(), 1);
-    }
-
-    #[test]
-    fn unknown_tool_is_warning_not_error() {
-        let c = run_checker(r#"
-            agent R capabilities[mystery] {
-              intent "run" {
-                using mystery
-                x = mystery("arg")
-                return x
-              }
-            }
-            run R."run"()
-        "#);
-        assert_eq!(c.error_count(), 0);
-        assert_eq!(c.warning_count(), 1);
-        assert!(c.warnings[0].contains("mystery"));
-    }
-
-    // ── Confidence math tests ─────────────────────────────────────────────
-
-    #[test]
-    fn search_base_confidence_is_0_92() {
-        let mut c = bare_checker();
-        let t = c.infer_call("search", &[Expr::Str("query".into())]);
-        assert_eq!(t.name, "Result[]");
-        assert!((t.confidence - 0.92).abs() < 1e-4, "got {}", t.confidence);
-    }
-
-    #[test]
-    fn read_url_base_confidence_is_0_88() {
-        let mut c = bare_checker();
-        let t = c.infer_call("read_url", &[Expr::Str("https://example.com".into())]);
-        assert_eq!(t.name, "Page");
-        assert!((t.confidence - 0.88).abs() < 1e-4, "got {}", t.confidence);
-    }
-
-    #[test]
-    fn literal_args_preserve_base_confidence() {
-        let mut c = bare_checker();
-        // literal string arg has conf=1.0, so final = base_conf unchanged
-        let t = c.infer_call("classify", &[Expr::Str("some text".into())]);
-        assert!((t.confidence - 0.78).abs() < 1e-4, "got {}", t.confidence);
-    }
-
-    #[test]
-    fn chained_call_reduces_confidence() {
-        let mut c = bare_checker();
-        // Set up page with read_url confidence (0.88)
-        c.type_env.insert("page".into(), InferredType::new("Page", 0.88));
-        let t = c.infer_call("summarize", &[
-            Expr::Ident("page".into()),
-            Expr::Str("topic".into()),
-        ]);
-        assert_eq!(t.name, "Summary");
-        // 0.85 * (0.88 * 1.0) = 0.748
-        assert!((t.confidence - 0.748).abs() < 1e-4, "got {}", t.confidence);
-        // must be less than both base confs
-        assert!(t.confidence < 0.85);
-        assert!(t.confidence < 0.88);
-    }
-
-    #[test]
-    fn all_tool_confidences_in_0_to_1() {
-        let tools = [
-            "search", "read_url", "summarize", "write_file",
-            "http_get", "http_post", "deploy", "classify", "extract",
-        ];
-        for tool in &tools {
-            let mut c = bare_checker();
-            let t = c.infer_call(tool, &[Expr::Str("arg".into())]);
-            assert!(
-                t.confidence >= 0.0 && t.confidence <= 1.0,
-                "{tool} confidence {} out of [0,1]", t.confidence
-            );
+            Ok(result_ty.unwrap_or(Type::Unit))
         }
     }
 
-    #[test]
-    fn multi_hop_confidence_is_monotonically_decreasing() {
-        // search → read_url → summarize: each step should produce lower confidence
-        let mut c = bare_checker();
-        let search_t = c.infer_call("search", &[Expr::Str("q".into())]);
-        c.type_env.insert("results".into(), search_t.clone());
-
-        // simulate results[0] (index strips [] from type name, keeps confidence)
-        c.type_env.insert("first".into(), InferredType::new("Result", search_t.confidence));
-
-        let read_t = c.infer_call("read_url", &[Expr::Ident("first".into())]);
-        c.type_env.insert("page".into(), read_t.clone());
-
-        let sum_t = c.infer_call("summarize", &[
-            Expr::Ident("page".into()),
-            Expr::Str("topic".into()),
-        ]);
-
-        assert!(sum_t.confidence < read_t.confidence, "summarize confidence should be less than read_url");
-        assert!(read_t.confidence < search_t.confidence, "read_url with uncertain arg should be less than search alone");
-    }
-
-    // ── Multi-agent tests ─────────────────────────────────────────────────
-
-    #[test]
-    fn agent_call_resolves_return_type() {
-        let c = run_checker(r#"
-            agent Researcher capabilities[search, summarize] {
-              intent "research topic" {
-                using search, summarize
-                results = search("quantum computing")
-                summary = summarize(results[0].snippet, "quantum computing")
-                return summary
-              }
+    fn check_pattern(
+        &mut self,
+        pat: &Pattern,
+        scrut_ty: &Type,
+        coverage: &mut Coverage,
+        bound: &mut HashSet<String>,
+    ) -> Result<(), Diagnostic> {
+        match &pat.kind {
+            PatternKind::Wildcard => {
+                coverage.catch_all = true;
+                Ok(())
             }
-            agent Writer capabilities[search, summarize, write_file] {
-              intent "write report" {
-                using search, summarize, write_file
-                research = Researcher."research topic"()
-                saved = write_file("out.txt", research.summary)
-                return saved
-              }
+            PatternKind::Bind(name) => {
+                if !bound.insert(name.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("duplicate binding `{}` in pattern", name),
+                        pat.span,
+                    ));
+                }
+                coverage.catch_all = true;
+                let ty = scrut_ty.clone();
+                self.declare_local(name, ty, false, pat.span)
             }
-            run Writer."write report"()
-        "#);
-        assert_eq!(c.error_count(), 0, "valid multi-agent program should have no errors");
-    }
-
-    #[test]
-    fn agent_call_without_caller_authority_is_error() {
-        let c = run_checker(r#"
-            agent Researcher capabilities[search] {
-              intent "search" {
-                using search
-                r = search("topic")
-                return r
-              }
+            PatternKind::Int(v) => {
+                if *scrut_ty != Type::Int {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("integer pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                }
+                if !coverage.ints.insert(*v) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("duplicate match arm for `{}`", v),
+                        pat.span,
+                    ));
+                }
+                Ok(())
             }
-            agent Caller capabilities[write_file] {
-              intent "call" {
-                using write_file
-                data = Researcher."search"()
-                saved = write_file("out.txt", data)
-                return saved
-              }
+            PatternKind::String(s) => {
+                if *scrut_ty != Type::String {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("string pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                }
+                if !coverage.strings.insert(s.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("duplicate match arm for `{:?}`", s),
+                        pat.span,
+                    ));
+                }
+                Ok(())
             }
-            run Caller."call"()
-        "#);
-        assert_eq!(c.error_count(), 1);
-        assert!(c.errors[0].message.contains("requires"));
-        assert!(c.errors[0].message.contains("search"));
-        assert!(c.errors[0].line > 0);
-    }
-
-    #[test]
-    fn agent_call_return_type_propagates_to_caller() {
-        let c = run_checker(r#"
-            agent Researcher capabilities[search] {
-              intent "search" {
-                using search
-                r = search("topic")
-                return r
-              }
+            PatternKind::Bool(b) => {
+                if *scrut_ty != Type::Bool {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("boolean pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                }
+                if !coverage.bools.insert(*b) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("duplicate match arm for `{}`", b),
+                        pat.span,
+                    ));
+                }
+                Ok(())
             }
-            agent Caller capabilities[search, summarize] {
-              intent "call and summarize" {
-                using search, summarize
-                data = Researcher."search"()
-                summary = summarize(data[0].snippet, "topic")
-                return summary
-              }
+            PatternKind::Variant {
+                enum_name,
+                enum_span,
+                variant,
+                variant_span,
+                args,
+            } => {
+                let Type::Enum(scrut_enum) = scrut_ty else {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("variant pattern cannot match value of type `{}`", scrut_ty),
+                        pat.span,
+                    ));
+                };
+                if scrut_enum != enum_name {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!(
+                            "pattern matches enum `{}` but scrutinee has type `{}`",
+                            enum_name, scrut_ty
+                        ),
+                        *enum_span,
+                    ));
+                }
+                let info = self.enums.get(enum_name).cloned().unwrap();
+                let Some(vinfo) = info.variants.iter().find(|v| v.name == *variant).cloned()
+                else {
+                    return Err(Diagnostic::new(
+                        "E_NAME",
+                        format!("enum `{}` has no variant `{}`", enum_name, variant),
+                        *variant_span,
+                    ));
+                };
+                if args.len() != vinfo.payload.len() {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!(
+                            "variant `{}.{}` expects {} payload pattern(s), found {}",
+                            enum_name,
+                            variant,
+                            vinfo.payload.len(),
+                            args.len()
+                        ),
+                        pat.span,
+                    ));
+                }
+                if !coverage.variants.insert(variant.clone()) {
+                    return Err(Diagnostic::new(
+                        "E_MATCH",
+                        format!("duplicate match arm for variant `{}.{}`", enum_name, variant),
+                        pat.span,
+                    ));
+                }
+                for (arg_pat, pty) in args.iter().zip(vinfo.payload.iter()) {
+                    match &arg_pat.kind {
+                        PatternKind::Wildcard => {}
+                        PatternKind::Bind(name) => {
+                            if !bound.insert(name.clone()) {
+                                return Err(Diagnostic::new(
+                                    "E_MATCH",
+                                    format!("duplicate binding `{}` in pattern", name),
+                                    arg_pat.span,
+                                ));
+                            }
+                            let pty = pty.clone();
+                            self.declare_local(name, pty, false, arg_pat.span)?;
+                        }
+                        _ => {
+                            return Err(Diagnostic::new(
+                                "E_MATCH",
+                                "variant payload pattern must be `_` or a binding name",
+                                arg_pat.span,
+                            ));
+                        }
+                    }
+                }
+                Ok(())
             }
-            run Caller."call and summarize"()
-        "#);
-        assert_eq!(c.error_count(), 0);
-        // Researcher."search" resolves to Result[], so data[0].snippet is str — valid
-    }
-
-    #[test]
-    fn forward_agent_reference_is_warning_not_error() {
-        // Writer declared before Researcher — forward reference
-        let c = run_checker(r#"
-            agent Writer capabilities[search, write_file] {
-              intent "write" {
-                using search, write_file
-                data = Researcher."research"()
-                saved = write_file("out.txt", data.summary)
-                return saved
-              }
-            }
-            agent Researcher capabilities[search] {
-              intent "research" {
-                using search
-                r = search("topic")
-                return r
-              }
-            }
-            run Writer."write"()
-        "#);
-        // Forward reference → warning, not error
-        assert_eq!(c.error_count(), 0);
-        assert!(c.warning_count() > 0, "forward reference should produce a warning");
+        }
     }
 }

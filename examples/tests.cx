@@ -1,0 +1,17 @@
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+fn is_even(n: Int) -> Bool {
+    n % 2 == 0
+}
+
+test "double works" {
+    assert(double(2) == 4);
+    assert(double(-3) == -6);
+}
+
+test "parity" {
+    assert(is_even(4));
+    assert(!is_even(5));
+}

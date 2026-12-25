@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import styles from './InstallTabs.module.css'
 
 const INSTALL_OPTIONS = [
-  { label: 'git', command: 'git clone https://github.com/heyitsmohdd/crux && cd crux/compiler && cargo build --release' },
+  { label: 'source', command: 'git clone https://github.com/heyitsmohdd/crux && cd crux/compiler && cargo build --release' },
   { label: 'cargo', comingSoon: true },
   { label: 'brew', comingSoon: true },
 ]
@@ -56,6 +56,9 @@ export default function InstallTabs() {
           {copied ? '✓' : '⎘'}
         </button>
       </div>
+      <p style={{ marginTop: '0.75rem', fontSize: '0.85rem', opacity: 0.7 }}>
+        Requires Rust to build the compiler and Go 1.22+ on PATH to run programs.
+      </p>
     </div>
   )
 }

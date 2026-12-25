@@ -1,34 +1,30 @@
 import styles from './CodeExample.module.css'
 
-const CODE = `agent Researcher capabilities[search, read_url, summarize] {
-
-  memory working currentQuery: str
-  memory longterm learnedFacts: str[]
-
-  intent "research {topic}" {
-    using search, read_url, summarize
-    budget tokens = 10000
-    terminate when confidence(summary) > 0.8 or attempts > 3
-
-    results: Uncertain<Result[]> = search(topic)
-
-    parallel {
-      page1: Uncertain<Page> = read_url(results[0].url)
-      page2: Uncertain<Page> = read_url(results[1].url)
-    }
-
-    summary: Uncertain<Summary> = summarize(page1, topic)
-
-    return summary
-  }
+const CODE = `enum Shape {
+    Circle(Int),
+    Rect(Int, Int),
+    Empty,
 }
 
-run Researcher."research {topic}"("quantum computing")`
+fn area(shape: Shape) -> Int {
+    match shape {
+        Shape.Circle(r) => 3 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Empty => 0,
+    }
+}
+
+fn main() {
+    let shapes = [Shape.Circle(2), Shape.Rect(4, 5)];
+    for s in shapes {
+        println(area(s));
+    }
+}`
 
 const TOKEN_RULES = [
-  { regex: /\b(agent|capabilities|intent|using|budget|terminate|when|or|parallel|transaction|memory|working|longterm|episodic|run|return)\b/g, cls: 'kw' },
-  { regex: /\bUncertain<[^>]+>/g, cls: 'type' },
-  { regex: /\b(search|read_url|summarize|write_file|deploy|confidence|attempts)\b/g, cls: 'fn' },
+  { regex: /\b(fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\b/g, cls: 'kw' },
+  { regex: /\b(Int|Float|Bool|String|List)\b/g, cls: 'type' },
+  { regex: /\b(println|print|eprintln|len|str|assert|now_ms|sleep)\b/g, cls: 'fn' },
   { regex: /"[^"]*"/g, cls: 'str' },
   { regex: /\/\/.*/g, cls: 'comment' },
   { regex: /\b\d+(\.\d+)?\b/g, cls: 'num' },
@@ -73,35 +69,35 @@ export default function CodeExample() {
         <div className={styles.sectionLabel}>// example</div>
         <div className={styles.split}>
           <div className={styles.left}>
-            <h2 className={styles.heading}>Write agents,<br />not boilerplate.</h2>
+            <h2 className={styles.heading}>Go-simple,<br />with sum types.</h2>
             <p className={styles.desc}>
-              Crux separates what an agent <em>is</em> (capabilities, memory)
-              from what it <em>does</em> (intents). The checker validates both
-              before a single token gets sent to an LLM.
+              Crux keeps the language small and readable while adding the
+              features Go developers ask for: enums with payloads, exhaustive
+              matching, and expression-oriented control flow.
             </p>
             <div className={styles.bullets}>
               <div className={styles.bullet}>
                 <span className={styles.bulletDot} style={{ color: '#c084fc' }}>▸</span>
-                <span>Capability declarations are enforced at compile time</span>
+                <span>Enums and exhaustive match checked at compile time</span>
               </div>
               <div className={styles.bullet}>
                 <span className={styles.bulletDot} style={{ color: '#60a5fa' }}>▸</span>
-                <span>Uncertain&lt;T&gt; tracks confidence through every step</span>
+                <span>Compiles to Go for GC, cross-compilation, and a standard library</span>
               </div>
               <div className={styles.bullet}>
                 <span className={styles.bulletDot} style={{ color: '#4ade80' }}>▸</span>
-                <span>parallel and transaction are syntax, not imports</span>
+                <span>Immutable by default: let vs let mut</span>
               </div>
               <div className={styles.bullet}>
                 <span className={styles.bulletDot} style={{ color: '#fbbf24' }}>▸</span>
-                <span>v1 adds needs effects, Belief&lt;T&gt;, and provider-substituted tests</span>
+                <span>Clear coded diagnostics with file:line:col spans and --json</span>
               </div>
             </div>
           </div>
 
           <div className={styles.codeBlock}>
             <div className={styles.codeHeader}>
-              <span className={styles.fileName}>research.cx</span>
+              <span className={styles.fileName}>shapes.cx</span>
             </div>
             <pre className={styles.pre}>
               {lines.map((line, i) => (

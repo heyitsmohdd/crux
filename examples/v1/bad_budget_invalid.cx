@@ -1,9 +1,0 @@
-crux 1;
-
-agent Bad {
-  needs {}
-
-  intent run() -> Int needs {} budget { tokens: -1 } {
-    return 0;
-  }
-}

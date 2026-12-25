@@ -6,64 +6,64 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
-    { "include": "#keywords-control" },
-    { "include": "#keywords-declaration" },
-    { "include": "#uncertain-type" },
-    { "include": "#builtin-types" },
-    { "include": "#tool-calls" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#function-calls" },
     { "include": "#numbers" },
     { "include": "#operators" }
   ],
   "repository": {
     "comments": {
-      "name": "comment.line.double-slash.crux",
-      "match": "//.*$"
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.crux",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.crux",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
     },
     "strings": {
       "name": "string.quoted.double.crux",
       "begin": "\"",
       "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.crux", "match": "\\\\." }
+        { "name": "constant.character.escape.crux", "match": "\\\\[ntr\\\\\"0]" }
       ]
     },
-    "keywords-control": {
+    "keywords": {
       "name": "keyword.control.crux",
-      "match": "\\b(return|parallel|transaction|terminate|when|run|or|and)\\b"
+      "match": "\\b(fn|struct|enum|let|mut|if|else|while|for|in|return|match|test|true|false)\\b"
     },
-    "keywords-declaration": {
-      "name": "keyword.other.crux",
-      "match": "\\b(agent|intent|capabilities|using|budget|tokens|memory|working|longterm|episodic|confidence)\\b"
-    },
-    "uncertain-type": {
+    "types": {
       "name": "support.type.crux",
-      "match": "\\bUncertain\\b"
+      "match": "\\b(Int|Float|Bool|String|List)\\b"
     },
-    "builtin-types": {
-      "name": "entity.name.type.crux",
-      "match": "\\b(Result|Page|Summary|Response|Label|bool|str|int|float)\\b(?!\\s*[\\(=])"
+    "builtins": {
+      "name": "support.function.builtin.crux",
+      "match": "\\b(println|print|eprintln|len|str|assert|now_ms|sleep)\\b"
     },
-    "tool-calls": {
+    "function-calls": {
       "name": "entity.name.function.crux",
       "match": "\\b([a-z_][a-zA-Z0-9_]*)(?=\\s*\\()"
     },
     "numbers": {
       "name": "constant.numeric.crux",
-      "match": "\\b[0-9]+\\.?[0-9]*\\b"
+      "match": "\\b[0-9][0-9_]*(\\.([0-9][0-9_]*))?\\b"
     },
     "operators": {
       "patterns": [
         {
-          "name": "keyword.operator.assignment.crux",
-          "match": "="
-        },
-        {
           "name": "keyword.operator.crux",
-          "match": "[><=!]+"
+          "match": "==|!=|<=|>=|&&|\\|\\||=>|->|[+\\-*/%<>=!]"
         },
         {
           "name": "punctuation.separator.crux",
-          "match": "[,;:\\.]"
+          "match": "[,;:\\.\\(\\)\\[\\]\\{\\}]"
         }
       ]
     }

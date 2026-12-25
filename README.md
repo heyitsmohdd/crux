@@ -1,146 +1,139 @@
 # Crux
 
-A programming language for AI agents. File extension: `.cx`.
+Crux is a fast, batteries-included programming language with a Go-simple feel.
+Source files use the `.cx` extension, and the compiler lowers Crux to Go so
+programs inherit Go's garbage collector, cross-compilation, standard library,
+and native binaries.
 
-> **Status: early development.** The Rust compiler in `compiler/` implements the
-> v0.3 surface and an initial v1 checker/runtime slice. Crux is
-> not published on crates.io and no release is guaranteed yet.
+> **Status: early development (0.1 vertical slice).** The Rust compiler in
+> `compiler/` implements the core language described in [`docs/SPEC.md`](docs/SPEC.md)
+> and runs through the Go 1.22+ toolchain. Crux is not published on crates.io,
+> has no package registry yet, and is not production-ready.
 
----
+## Why Crux
 
-## Problem
+Go is simple and ships a great runtime, but it lacks sum types, exhaustive
+matching, and concise error handling, and its tooling has sharp edges. Crux
+keeps Go's operational simplicity while adding:
 
-Agent programs are usually ad-hoc scripts: model outputs are untyped strings,
-tool calls can escape their declared authority, parallel and retry logic is
-hand-rolled, and budgets fail after the bill arrives.
+- `enum` types with payloads and exhaustive `match`
+- `struct` values, `List<T>`, and immutable-by-default locals (`let` / `let mut`)
+- Expressions as values (`if`, `match`, blocks) with clean, readable syntax
+- A small batteries-included standard surface, starting with printing, lists,
+  assertions, and time (more planned)
+- Fast compilation and compact coded diagnostics (`E_TYPE`, `E_MATCH`, ...)
 
-Crux makes those boundaries explicit and checks them before execution.
+Agent-specific features (`Belief<T>`, budgets, replay, eval harnesses, authority
+keywords) are deliberately **not** part of the language.
 
----
-
-## v0.3 (legacy surface)
-
-The original Rust compiler checks agents with flat capabilities, typed
-`Uncertain<T>` values, delegated authority, budgets, `parallel`, `transaction`,
-and `terminate`/retry clauses. It can run against a mock backend or an
-Anthropic-backed backend.
+## Example
 
 ```crux
-agent Researcher capabilities[search, read_url, summarize] {
-  intent "research {topic}" {
-    using search, read_url, summarize
-    budget tokens = 10000
-    terminate when confidence(summary) > 0.8 or attempts > 3
-
-    results: Uncertain<Result[]> = search(topic)
-    summary: Uncertain<Summary> = summarize(results[0].snippet, topic)
-    return summary
-  }
+enum Shape {
+    Circle(Int),
+    Rect(Int, Int),
+    Empty,
 }
 
-run Researcher."research {topic}"("quantum computing")
-```
+fn area(shape: Shape) -> Int {
+    match shape {
+        Shape.Circle(r) => 3 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Empty => 0,
+    }
+}
 
-Files without a version pragma continue to use the v0.3 path.
-
----
-
-## v1 (rewrite in progress)
-
-v1 files opt in with a `crux 1;` pragma. The design target is
-[`docs/spec/v1.md`](docs/spec/v1.md).
-
-Implemented in the current slice:
-
-- `needs { ... }` effect declarations and coverage checks
-  (`E_EFFECT_UNCOVERED`, `E_DELEGATION`, `E_EFFECT_OUTSIDE_AGENT`).
-- Records, enums, type aliases, refinements, functions, tools, agents and intents.
-- P0 bounds proofs with `ensure confident(len(xs) > 0, p)` facts
-  (`E_BOUNDS_UNPROVEN`).
-- `Belief<T>` typing, `confidence`, `confident`, `checked`, `.value` warnings,
-  and `Belief<Bool>` control-flow rejection (`E_CONDITION_BELIEF`).
-- Compile-time test provider coverage (`E_TEST_EFFECT_UNPROVIDED`,
-  `E_PROVIDER_KIND`).
-- Budget validation (`E_BUDGET_INVALID`) and mock runtime budget enforcement
-  before tool dispatch.
-- Coded diagnostics with source spans.
-- `crux check`, `crux test` and `crux run --mock` for the v1 subset.
-
-Not implemented yet: incremental `--watch` rechecks, the WASM checker, system
-providers, MCP tooling, journal replay, calibration/eval, migration, longterm
-and episodic memory, and compensation execution. The v1 mock runtime covers the
-acceptance examples, not the full runtime semantics in the spec.
-
-```crux
-crux 1;
-
-agent Researcher {
-  needs { llm, net.get("*.example.com") }
-
-  intent research(topic: Str) -> Belief<Summary>
-    needs { llm, net.get("*.example.com") }
-    budget { tokens: 10000, calls: 20, wall: 60s }
-  {
-    let results = search(topic)?;
-
-    ensure confident(len(results) > 0, 0.80)
-      else error("empty", "search returned no results", true);
-
-    let page = read_url(results[0].url)?;
-    let summary = summarize(page.content, topic)?;
-
-    ensure confidence(summary) >= 0.80
-      else error("low_confidence", "summary below 0.80", true);
-
-    return summary;
-  }
+fn main() {
+    println(area(Shape.Circle(2)));
+    println(area(Shape.Rect(4, 5)));
+    println(area(Shape.Empty));
 }
 ```
 
-See [`examples/v1/research.cx`](examples/v1/research.cx) for the full example
-including a provider-substituted test and a `run` statement.
+More runnable programs live in [`examples/`](examples).
 
----
+## Build and run
 
-## Build and test
-
-Requires Rust (edition 2021).
+The compiler is a zero-dependency Rust crate. Running, building, and testing
+Crux programs also requires Go 1.22+ on `PATH`.
 
 ```bash
+# Build the compiler
 cd compiler
 cargo build --release
-./target/release/crux --version
+./target/release/crux version
 
-# v0.3 examples
-./target/release/crux check ../examples/research.cx
-./target/release/crux --mock ../examples/research.cx
+# Check, run, build, and test
+./target/release/crux check ../examples/hello.cx
+./target/release/crux run ../examples/enums.cx
+./target/release/crux build ../examples/hello.cx -o ./hello
+./target/release/crux test ../examples/tests.cx
 
-# v1 examples
-./target/release/crux check ../examples/v1/research.cx
-./target/release/crux test ../examples/v1/research.cx
-./target/release/crux run --mock ../examples/v1/research.cx
-
-# tests
+# Compiler tests (unit + end-to-end)
 cargo test --release
 ```
 
-The v1 bad examples fail with their intended diagnostic codes:
+### CLI
 
-```bash
-./target/release/crux check ../examples/v1/bad_effect.cx       # E_EFFECT_UNCOVERED
-./target/release/crux check ../examples/v1/bad_delegation.cx   # E_DELEGATION
-./target/release/crux check ../examples/v1/bad_bounds.cx       # E_BOUNDS_UNPROVEN
-./target/release/crux check ../examples/v1/bad_provider.cx     # E_TEST_EFFECT_UNPROVIDED
-./target/release/crux check ../examples/v1/bad_type.cx         # E_TYPE_MISMATCH
-./target/release/crux run --mock ../examples/v1/bad_budget.cx  # budget_exceeded
+```
+crux check <file.cx> [--json]     Parse and typecheck
+crux run <file.cx> [-- args...]   Compile and run a program
+crux build <file.cx> [-o <path>]  Build a native binary (default ./<stem>)
+crux test <file.cx>               Run inline test blocks
+crux version                      Print version
+crux help                         Show this help
 ```
 
----
+`--json` prints a JSON array of diagnostics on stdout; pretty diagnostics go to
+stderr and use `file:line:col` with a caret snippet.
+
+## What is implemented in 0.1
+
+- `fn` declarations with typed parameters and optional return types
+- `struct` declarations, struct literals, and field access
+- `enum` declarations (unit and payload variants), constructors, and `match`
+- Exhaustive matching for enums and booleans
+- `let`, `let mut`, assignment to mutable locals, `if`/`else`, `while`, `for`
+  (`for x in xs`, `for i, x in xs`), `return`
+- Expressions: literals, variables, unary/binary operators, calls, field access,
+  list literals/indexing, blocks, `if`, `match`
+- Types: `Int`, `Float`, `Bool`, `String`, `List<T>`, structs, enums
+- Builtins: `println`, `print`, `eprintln`, `len`, `str`, `assert`, `now_ms`,
+  `sleep`
+- Inline `test "name" { ... }` blocks run with `crux test`
+- Single-file compilation with coded diagnostics and JSON output
+
+### Known limitations
+
+- Single file per compilation; no imports or modules yet
+- No `Option<T>`, `Result<T, E>`, or `?` operator yet
+- No maps, string interpolation, methods, closures, or generics yet
+- No formatter (`crux fmt`), `new`, linting, LSP, package manager, or docs
+  generator yet
+- No built-in HTTP, JSON, or SQLite libraries yet
+- Local variables cannot shadow other locals, parameters, builtins, or top-level
+  declarations
+- Struct fields are immutable (assignment is only allowed to `let mut` locals)
+- `enum` equality uses deep structural comparison; struct/list equality is not
+  supported
+
+See [`docs/SPEC.md`](docs/SPEC.md) for the complete syntax and semantics, and
+[`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
+
+## Layout
+
+```
+compiler/           Rust compiler and CLI (zero external dependencies)
+  src/              lexer, parser, checker, Go codegen, diagnostics, CLI
+  tests/            end-to-end CLI tests
+examples/           sample .cx programs
+docs/SPEC.md        language specification for the implemented 0.1 subset
+docs/PLAN.md        product direction and roadmap
+editors/vscode/     basic VS Code syntax highlighting
+web/                landing page and docs site (React + Vite)
+```
 
 ## Website
-
-The landing page and docs live in `web/` (React + Vite) and use a black,
-monospace design.
 
 ```bash
 cd web
@@ -148,28 +141,10 @@ npm install
 npm run dev
 ```
 
----
-
-## Layout
-
-```
-compiler/           Rust compiler and CLI
-  src/              v0.3 lexer/parser/checker/runtime/backends
-  src/v1/           v1 AST, lexer, parser, checker, mock runtime
-examples/           v0.3 examples
-examples/real/      larger v0.3 example flows
-examples/v1/        v1 acceptance and bad examples
-docs/spec/v1.md     canonical v1 implementation target
-editors/vscode/     v0.3 syntax highlighting
-web/                website and docs site
-```
-
----
-
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
 
 ---
 
-*Early development. Semantics are subject to change.*
+*Early development. Syntax and semantics may change before 1.0.*
